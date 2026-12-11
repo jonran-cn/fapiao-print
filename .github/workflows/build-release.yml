@@ -1,0 +1,155 @@
+name: Build & Publish Release
+
+# 手动触发：编译 → 自动创建 Release → 所有人可下载
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release 版本号（如 2.7.2-rb1）"
+        required: true
+        default: "2.7.2-rb1"
+      with_ocr:
+        description: "是否编译 OCR 版（含图片发票识别，耗时更长）"
+        type: boolean
+        required: true
+        default: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  PYTHONIOENCODING: utf-8
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup UTF-8
+        shell: pwsh
+        run: |
+          chcp 65001
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          Write-Host "repo: ${{ github.repository }}"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+
+      - name: Install cmake
+        uses: jwlawson/actions-setup-cmake@v2
+        with:
+          cmake-version: "3.x"
+
+      - name: Install frontend deps
+        run: npm install
+
+      - name: Fix PSModulePath for ocr-rs build
+        if: ${{ inputs.with_ocr }}
+        shell: pwsh
+        run: |
+          $sys = Join-Path $env:SystemRoot "System32WindowsPowerShell1.0Modules"
+          $user = Join-Path $env:USERPROFILE "DocumentsWindowsPowerShellModules"
+          $mods = @($user, $sys) -join ";"
+          "PSModulePath=$mods" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $p7 = Join-Path $env:ProgramFiles "PowerShellModulesMicrosoft.PowerShell.Archive"
+          if (Test-Path $p7) { Rename-Item -LiteralPath $p7 -NewName "Microsoft.PowerShell.Archive.disabled" }
+
+      - name: Build (OCR)
+        if: ${{ inputs.with_ocr }}
+        shell: pwsh
+        run: |
+          chcp 65001
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          cd src-tauri
+          cargo build --release --features ocr --config tauri.ocr.conf.json
+
+      - name: Build (Lightweight)
+        if: ${{ !inputs.with_ocr }}
+        shell: pwsh
+        run: |
+          chcp 65001
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          cd src-tauri
+          cargo build --release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ver = "${{ inputs.version }}"
+          $rel = "src-tauri/target/release"
+          New-Item -ItemType Directory -Path out -Force | Out-Null
+
+          $exe = Get-ChildItem -Path $rel -Filter *.exe -File |
+                 Where-Object { $_.Name -notmatch "build|deps" } | Select-Object -First 1
+          if (-not $exe) {
+            Write-Host "未找到 exe，列出目录："
+            Get-ChildItem $rel -File | Select-Object Name | Format-Table
+            exit 1
+          }
+          Write-Host "找到 exe: $($exe.Name) ($([math]::Round($exe.Length/1MB,1)) MB)"
+
+          New-Item -ItemType Directory -Path "stage" -Force | Out-Null
+          Copy-Item $exe.FullName "stage/TicketChan.exe"
+
+          $isOcr = "${{ inputs.with_ocr }}" -eq "true"
+          if ($isOcr -and (Test-Path "src-tauri/models")) {
+            Copy-Item "src-tauri/models" "stage/models" -Recurse
+            $suffix = "ocr-portable"
+          } else {
+            $suffix = "portable"
+          }
+
+          $zipName = "TicketChan_${ver}_x64_${suffix}.zip"
+          Compress-Archive -Path stage* -DestinationPath "out/$zipName" -Force
+          Write-Host "产物: $zipName ($([math]::Round((Get-Item "out/$zipName").Length/1MB,1)) MB)"
+
+          Get-ChildItem out | Select-Object Name, @{n="MB";e={[math]::Round($_.Length/1MB,1)}} | Format-Table
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.version }}
+          name: TicketChan ${{ inputs.version }}（含报销功能）
+          body: |
+            ## TicketChan ${{ inputs.version }} — 含报销功能
+
+            基于 [erma0/fapiao-print](https://github.com/erma0/fapiao-print) v2.7.2 二次修改，遵循 MIT 协议。
+
+            ### 新增：🧾 报销页签
+
+            - 多张报销单管理，从已识别发票勾选关联
+            - **跨单查重**：同一张发票不会被重复报销
+            - 自动分类：火车票 / 机票 / 住宿费 / 市内交通 / 其他
+            - 出差补贴按天数自动计算（首尾两天均计）
+            - 状态流转：草稿 → 已提交 → 已报销
+            - 导出 CSV 明细台账
+            - 生成《旅差费报销单》PDF（金额大写、预支核销退补、签字栏）
+
+            ### 使用
+            下载 zip 解压，`TicketChan.exe` 与 `models` 文件夹保持同目录，双击运行。
+
+            ### 注意
+            - 数据存在本机 WebView 的 localStorage，清缓存会丢失，重要单据请及时导出 PDF
+            - 请勿使用程序内的「自动更新」，更新会覆盖本版本、报销页签消失
+          files: out/*
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
