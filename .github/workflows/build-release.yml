@@ -5,11 +5,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release 版本号（如 2.7.2-rb1）"
+        description: 'Release 版本号（如 2.7.2-rb1）'
         required: true
-        default: "2.7.2-rb1"
+        default: '2.7.2-rb1'
       with_ocr:
-        description: "是否编译 OCR 版（含图片发票识别，耗时更长）"
+        description: '是否编译 OCR 版（含图片发票识别，耗时更长）'
         type: boolean
         required: true
         default: true
@@ -55,7 +55,7 @@ jobs:
       - name: Install cmake
         uses: jwlawson/actions-setup-cmake@v2
         with:
-          cmake-version: "3.x"
+          cmake-version: '3.x'
 
       - name: Install frontend deps
         run: npm install
@@ -64,12 +64,12 @@ jobs:
         if: ${{ inputs.with_ocr }}
         shell: pwsh
         run: |
-          $sys = Join-Path $env:SystemRoot "System32WindowsPowerShell1.0Modules"
-          $user = Join-Path $env:USERPROFILE "DocumentsWindowsPowerShellModules"
-          $mods = @($user, $sys) -join ";"
+          $sys = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
+          $user = Join-Path $env:USERPROFILE 'Documents\WindowsPowerShell\Modules'
+          $mods = @($user, $sys) -join ';'
           "PSModulePath=$mods" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          $p7 = Join-Path $env:ProgramFiles "PowerShellModulesMicrosoft.PowerShell.Archive"
-          if (Test-Path $p7) { Rename-Item -LiteralPath $p7 -NewName "Microsoft.PowerShell.Archive.disabled" }
+          $p7 = Join-Path $env:ProgramFiles 'PowerShell\7\Modules\Microsoft.PowerShell.Archive'
+          if (Test-Path $p7) { Rename-Item -LiteralPath $p7 -NewName 'Microsoft.PowerShell.Archive.disabled' }
 
       - name: Build (OCR)
         if: ${{ inputs.with_ocr }}
@@ -97,7 +97,7 @@ jobs:
           New-Item -ItemType Directory -Path out -Force | Out-Null
 
           $exe = Get-ChildItem -Path $rel -Filter *.exe -File |
-                 Where-Object { $_.Name -notmatch "build|deps" } | Select-Object -First 1
+                 Where-Object { $_.Name -notmatch 'build|deps' } | Select-Object -First 1
           if (-not $exe) {
             Write-Host "未找到 exe，列出目录："
             Get-ChildItem $rel -File | Select-Object Name | Format-Table
@@ -117,10 +117,10 @@ jobs:
           }
 
           $zipName = "TicketChan_${ver}_x64_${suffix}.zip"
-          Compress-Archive -Path stage* -DestinationPath "out/$zipName" -Force
+          Compress-Archive -Path stage\* -DestinationPath "out/$zipName" -Force
           Write-Host "产物: $zipName ($([math]::Round((Get-Item "out/$zipName").Length/1MB,1)) MB)"
 
-          Get-ChildItem out | Select-Object Name, @{n="MB";e={[math]::Round($_.Length/1MB,1)}} | Format-Table
+          Get-ChildItem out | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}} | Format-Table
 
       - name: Create Release
         uses: softprops/action-gh-release@v2

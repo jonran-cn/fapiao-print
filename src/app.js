@@ -4282,6 +4282,26 @@ function switchTab(n, el) {
   document.querySelectorAll('.sidebar-panel').forEach(function(p) { p.classList.add('hidden'); });
   el.classList.add('active');
   document.getElementById('panel-' + n).classList.remove('hidden');
+
+  // 报销页签：隐藏排版预览相关区域，显示报销工作区
+  var rbHost = document.getElementById('reimburseWorkspace');
+  var toolbar = document.querySelector('.main-area > .toolbar');
+  var pageNav = document.getElementById('pageNav');
+  var previewWrap = document.getElementById('previewWrap');
+  if (rbHost) {
+    if (n === 'reimburse') {
+      rbHost.classList.remove('hidden');
+      if (toolbar) toolbar.classList.add('hidden');
+      if (pageNav) pageNav.classList.add('hidden');
+      if (previewWrap) previewWrap.classList.add('hidden');
+      if (window.Rb && window.Rb.mount) window.Rb.mount();
+    } else {
+      rbHost.classList.add('hidden');
+      if (toolbar) toolbar.classList.remove('hidden');
+      if (previewWrap) previewWrap.classList.remove('hidden');
+    }
+  }
+
   // Lazy-load printers on first visit to print tab
   if (n === 'print' && !_printersLoaded && isTauri && invoke) {
     _printersLoaded = true;

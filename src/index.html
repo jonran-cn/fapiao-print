@@ -22,6 +22,7 @@
       <button class="sidebar-tab active" onclick="switchTab('files',this)">📁 发票</button>
       <button class="sidebar-tab" onclick="switchTab('settings',this)">⚙ 排版</button>
       <button class="sidebar-tab" onclick="switchTab('print',this)">🖨 打印</button>
+      <button class="sidebar-tab" onclick="switchTab('reimburse',this)">🧾 报销</button>
       <button class="sidebar-tab" onclick="switchTab('prefs',this)">🔧 设置</button>
     </div>
 
@@ -388,6 +389,33 @@
         </div>
       </div>
     </div>
+
+    <div class="sidebar-panel hidden" id="panel-reimburse">
+      <div class="sidebar-panel-scroll">
+        <div class="sec">
+          <div class="sec-title">🧾 报销单</div>
+          <div class="rb-side-tip">
+            在右侧工作区管理报销单：从「发票」页已识别的票据中勾选关联，自动汇总并生成《旅差费报销单》。
+          </div>
+          <button class="btn btn-primary" style="width:100%;margin-top:10px" onclick="switchTab('reimburse',document.querySelector('.sidebar-tab[onclick*=reimburse]'));Rb.newOrder()">＋ 新建报销单</button>
+        </div>
+        <div class="sec">
+          <div class="sec-title">📊 统计口径</div>
+          <div class="rb-side-tip">
+            · 火车票 / 机票 → 车船费<br>
+            · 住宿费 → 住宿费<br>
+            · 市内交通及其余 → 其他<br>
+            · 出差补贴按天数自动汇总（首尾两天均计）
+          </div>
+        </div>
+        <div class="sec">
+          <div class="sec-title">🔒 防重复</div>
+          <div class="rb-side-tip">
+            同一张发票（按发票号，或日期+金额+商家指纹）一旦计入某张报销单，在其他单中将被标记为不可选。
+          </div>
+        </div>
+      </div>
+    </div>
   </aside>
 
   <!-- Main -->
@@ -461,6 +489,9 @@
       <div id="stPaper">A4</div>
       <div style="margin-left:auto" id="stVersion"></div>
     </div>
+
+    <!-- 报销工作区（切换到「报销」页签时覆盖主区显示） -->
+    <div id="reimburseWorkspace" class="rb-workspace hidden"></div>
   </main>
 </div>
 
@@ -583,10 +614,11 @@
   <div class="drop-overlay-box">📄 释放鼠标，添加发票文件<small>支持 PDF / OFD / XML / 图片，可多选</small></div>
 </div>
 
-<!-- Scripts — loaded in order: OCR → Layout → Print → App -->
+<!-- Scripts — loaded in order: OCR → Layout → Print → Reimburse → App -->
 <script src="ocr.js"></script>
 <script src="layout.js"></script>
 <script src="print.js"></script>
+<script src="reimburse.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

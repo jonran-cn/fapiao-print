@@ -1042,3 +1042,151 @@ html.dark .summary-total-row td { background: #1e2a4a !important; }
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #bcc6d0; border-radius: 3px; }
+
+/* =====================================================
+ * 报销工作区（reimburse.js）
+ * ===================================================== */
+.rb-workspace {
+  position: absolute; inset: 0; background: var(--bg);
+  overflow: auto; z-index: 5;
+}
+.rb-workspace.hidden { display: none; }
+.rb-wrap { display: flex; gap: 12px; padding: 12px; align-items: flex-start; }
+.rb-left {
+  width: 240px; flex: 0 0 240px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius);
+  overflow: hidden;
+}
+.rb-left-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 12px; border-bottom: 1px solid var(--border);
+  font-size: 13px; font-weight: 600; color: var(--text-primary);
+}
+.rb-list { max-height: calc(100vh - 190px); overflow: auto; padding: 6px; }
+.rb-item {
+  padding: 9px 10px; border-radius: var(--radius-sm); cursor: pointer;
+  border: 1px solid transparent; margin-bottom: 4px;
+}
+.rb-item:hover { background: var(--surface2); }
+.rb-item.on { background: var(--accent-light); border-color: var(--accent); }
+.rb-item-t {
+  display: flex; justify-content: space-between; gap: 6px;
+  font-size: 12.5px; color: var(--text-primary); align-items: center;
+}
+.rb-item-m {
+  display: flex; gap: 12px; font-size: 11px;
+  color: var(--text-secondary); margin-top: 4px;
+}
+.rb-badge {
+  font-size: 10.5px; padding: 1px 7px; border-radius: 9px;
+  border: 1px solid var(--border); color: var(--text-secondary); white-space: nowrap;
+}
+.rb-st-0 { color: #2563eb; border-color: #93c5fd; }
+.rb-st-1 { color: #d97706; border-color: #fcd34d; }
+.rb-st-2 { color: #059669; border-color: #6ee7b7; }
+
+.rb-right { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.rb-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 12px 14px;
+}
+.rb-card-h {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 13px; font-weight: 600; color: var(--text-primary); margin-bottom: 10px;
+}
+.rb-h-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.rb-grid { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+.rb-f { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+.rb-f > span { white-space: nowrap; }
+.rb-f input, .rb-f select {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 5px 8px; font-size: 12px; background: var(--surface2);
+  color: var(--text-primary); outline: none;
+}
+.rb-f input:focus, .rb-f select:focus { border-color: var(--border-focus); }
+
+.rb-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(122px, 1fr)); gap: 10px; }
+.rb-card-mini {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 9px 11px; background: var(--surface2);
+}
+.rb-card-mini .k { font-size: 11px; color: var(--text-muted); margin-bottom: 5px; }
+.rb-card-mini .v { font-size: 16px; font-weight: 600; color: var(--text-primary); }
+.rb-card-mini .v em { font-size: 11px; font-style: normal; color: var(--text-muted); font-weight: 400; }
+.rb-card-mini.accent .v { color: var(--accent); }
+
+.rb-table-wrap { overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.rb-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.rb-table th {
+  background: var(--surface2); color: var(--text-secondary); font-weight: 600;
+  text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.rb-table td {
+  padding: 5px 8px; border-bottom: 1px solid var(--border);
+  color: var(--text-primary); white-space: nowrap;
+}
+.rb-table tbody tr:hover { background: var(--surface2); }
+.rb-table td select, .rb-table td input {
+  border: 1px solid transparent; border-radius: 4px; padding: 3px 5px;
+  font-size: 12px; background: transparent; color: var(--text-primary); outline: none;
+  max-width: 190px;
+}
+.rb-table td select:hover, .rb-table td input:hover { border-color: var(--border); }
+.rb-table td select:focus, .rb-table td input:focus { border-color: var(--border-focus); background: var(--surface); }
+.rb-table td input[type=date] { max-width: 130px; }
+.rb-r { text-align: right; }
+.rb-c { text-align: center; }
+.rb-mono { font-family: Consolas, monospace; font-size: 11.5px; }
+.rb-paper td { background: rgba(37, 99, 235, 0.035); }
+.rb-x {
+  border: none; background: transparent; color: var(--text-muted);
+  cursor: pointer; font-size: 13px; padding: 0 4px;
+}
+.rb-x:hover { color: var(--danger); }
+.rb-note { font-size: 11.5px; color: var(--text-muted); line-height: 1.7; }
+
+.rb-empty, .rb-empty-small {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; color: var(--text-secondary); font-size: 13px; padding: 40px 16px;
+}
+.rb-empty-small { padding: 26px 16px; font-size: 12.5px; }
+.rb-empty-small span { font-size: 11.5px; color: var(--text-muted); }
+.rb-empty-ico { font-size: 34px; }
+.rb-empty-tip { font-size: 11.5px; color: var(--text-muted); max-width: 340px; text-align: center; line-height: 1.7; }
+.rb-side-tip { font-size: 11.5px; color: var(--text-muted); line-height: 1.8; }
+
+/* 关联发票弹层 */
+.rb-mask {
+  position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);
+  display: flex; align-items: center; justify-content: center; z-index: 9999;
+}
+.rb-modal {
+  width: 640px; max-width: 92vw; max-height: 84vh; background: var(--surface);
+  border-radius: var(--radius); box-shadow: var(--shadow-lg);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.rb-modal-h {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px; border-bottom: 1px solid var(--border);
+  font-size: 13.5px; font-weight: 600; color: var(--text-primary);
+}
+.rb-modal-tools {
+  display: flex; align-items: center; gap: 8px;
+  padding: 9px 16px; border-bottom: 1px solid var(--border);
+}
+.rb-modal-body { flex: 1 1 auto; overflow: auto; padding: 8px 12px; }
+.rb-modal-f {
+  display: flex; justify-content: flex-end; gap: 8px;
+  padding: 11px 16px; border-top: 1px solid var(--border);
+}
+.rb-pick {
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 8px; border-radius: var(--radius-sm); font-size: 12.5px; cursor: pointer;
+}
+.rb-pick:hover { background: var(--surface2); }
+.rb-pick-off { opacity: 0.5; cursor: not-allowed; }
+.rb-pick .nm { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rb-pick .cat { font-size: 11px; color: var(--text-secondary); }
+.rb-pick .amt { font-size: 12px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.rb-used { font-size: 10.5px; color: var(--danger); }
