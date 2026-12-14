@@ -77,8 +77,7 @@ jobs:
         run: |
           chcp 65001
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-          cd src-tauri
-          cargo build --release --features ocr --config tauri.ocr.conf.json
+          npx tauri build --features ocr --config src-tauri/tauri.ocr.conf.json
 
       - name: Build (Lightweight)
         if: ${{ !inputs.with_ocr }}
@@ -86,8 +85,7 @@ jobs:
         run: |
           chcp 65001
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-          cd src-tauri
-          cargo build --release
+          npx tauri build
 
       - name: Package
         shell: pwsh
