@@ -1234,24 +1234,8 @@ html.dark .summary-total-row td { background: #1e2a4a !important; }
   padding: 11px 16px; border-top: 1px solid var(--border);
 }
 
-/* 报销单纸面（预览与离屏渲染共用基础样式） */
-.rb-report {
-  font-family: "SimSun", "宋体", serif; color: #000; background: #fff;
-  max-width: 1108px; margin: 0 auto; padding: 16px 18px;
-  border: 1px solid var(--border); box-shadow: var(--shadow);
+/* 报销单预览图（canvas 直绘 PNG，与「差旅发票管家」版式一致） */
+.rb-preview-img {
+  display: block; width: 100%; max-width: 1160px; margin: 0 auto;
+  background: #fff; border: 1px solid var(--border); box-shadow: var(--shadow);
 }
-.rb-report .t { font-size: 26px; text-align: center; letter-spacing: 8px; margin: 0 0 8px; font-weight: bold; }
-.rb-report .sub { font-size: 11px; display: flex; justify-content: space-between; margin-bottom: 4px; }
-.rb-report .info { font-size: 13px; display: flex; justify-content: space-between; margin: 6px 0; gap: 12px; }
-.rb-report table { width: 100%; border-collapse: collapse; font-size: 12.5px; table-layout: fixed; }
-.rb-report th, .rb-report td {
-  border: 1px solid #000; padding: 5px 4px; height: 26px;
-  overflow: hidden; word-break: break-all;
-}
-.rb-report th { font-weight: normal; text-align: center; }
-.rb-report .c { text-align: center; }
-.rb-report .r { text-align: right; }
-.rb-report .hd th { padding: 2px 4px; height: auto; }
-.rb-report .sum td { height: 30px; font-size: 13px; }
-.rb-report .sign td { height: 36px; font-size: 13px; }
-.rb-report .foot { font-size: 10px; color: #333; margin-top: 8px; }

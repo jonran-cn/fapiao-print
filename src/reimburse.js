@@ -20,12 +20,31 @@
   var LS_KEY = 'ticketchan_reimburse_v1';
   var STATUS = ['草稿', '已提交', '已报销'];
 
-  var CAT_TRAIN = '火车票', CAT_FLIGHT = '机票', CAT_HOTEL = '住宿费',
+  var CAT_TRAIN = '火车票', CAT_FLIGHT = '机票', CAT_HOTEL = '住宿',
       CAT_CITY = '市内交通', CAT_OTHER = '其他';
   var CATS = [CAT_TRAIN, CAT_FLIGHT, CAT_HOTEL, CAT_CITY,
     '加油', '快递', '邮票', '餐饮', '通讯网络', '水电燃气',
     '办公用品', '数码设备', '咨询服务', '广告服务', '物业服务',
     '医疗健康', '教育培训', CAT_OTHER];
+
+  // 旧类别名 → 统一名（与「差旅发票管家」CAT_ALIAS 一致）
+  var CAT_ALIAS = {
+    '交通出行': '市内交通', '住宿服务': '住宿', '住宿费': '住宿',
+    '餐饮服务': '餐饮', '邮票邮政': '邮票'
+  };
+  function catFix(c) {
+    var t = String(c || '');
+    return CAT_ALIAS[t] || t || CAT_OTHER;
+  }
+
+  // 「其他」栏合并排序（与管家 OTH_ORDER 一致）
+  var OTH_ORDER = ['市内交通', '快递', '加油', '餐饮', '住宿', '邮票',
+    '通讯网络', '办公用品', '数码设备', '水电燃气', '咨询服务', '广告服务',
+    '物业服务', '医疗健康', '教育培训', '其他'];
+  function othRank(c) {
+    var i = OTH_ORDER.indexOf(c);
+    return i < 0 ? OTH_ORDER.indexOf('其他') : i;
+  }
 
   var state = {
     orders: [],
@@ -84,28 +103,50 @@
   }
 
   // ---------------------------------------------------------------- 分类与行程解析
-  function guessCat(text) {
-    var t = String(text || '');
-    if (/中国铁路|铁路电子客票|电子客票号|12306|高铁|动车|车次\s*[GDCKTZ]\d|火车票|新空调|检票口|席位/.test(t)) return CAT_TRAIN;
-    if (/航空运输|行程单|航班|登机|民航|机场建设费|舱位|机票|客票号码/.test(t)) return CAT_FLIGHT;
-    if (/住宿|酒店|宾馆|客房|入住|离店|旅馆|民宿/.test(t)) return CAT_HOTEL;
-    if (/出租车|出租汽车|机打发票|滴滴|网约车|打车|地铁|公交|客运/.test(t)) return CAT_CITY;
-    if (/加油|成品油|汽油|柴油|石油|石化/.test(t)) return '加油';
-    if (/快递|速运|物流|货运|顺丰|圆通|中通|韵达|申通/.test(t)) return '快递';
-    if (/邮票|邮政/.test(t)) return '邮票';
-    if (/餐饮|餐厅|饭店|酒楼|美食|小吃|餐费/.test(t)) return '餐饮';
-    if (/电信|移动|联通|通讯|网络服务|宽带|话费/.test(t)) return '通讯网络';
-    if (/水费|电费|燃气|供电|供水/.test(t)) return '水电燃气';
-    if (/办公|文具|纸张|耗材|打印纸/.test(t)) return '办公用品';
-    if (/电脑|数码|手机|电子设备|计算机/.test(t)) return '数码设备';
-    if (/咨询|顾问|鉴证/.test(t)) return '咨询服务';
-    if (/广告/.test(t)) return '广告服务';
-    if (/物业/.test(t)) return '物业服务';
-    if (/医疗|药|医院|诊所|门诊/.test(t)) return '医疗健康';
-    if (/培训|教育|学费/.test(t)) return '教育培训';
-    if (/旅客运输|运输服务|过路|通行费|停车/.test(t)) return CAT_CITY;
+  // 分类规则表：与「差旅发票管家」stats-module.js CAT_RULES 逐字一致（顺序即优先级）
+  var CAT_RULES = [
+    ['餐饮', /餐饮|餐费|饭店|酒楼|餐厅|美食|外卖|食品|饮料|茶|咖啡/],
+    ['快递', /快递|寄递|包裹|速运|顺丰|韵达|德邦|圆通|申通|中通|物流|货运|邮政速递|EMS|收派服务/],
+    ['邮票', /邮票|邮资|集邮|函件|明信片|邮政|EMS/],
+    ['加油', /加油|石油|石化|汽油|柴油|油品|燃油/],
+    ['住宿', /住宿|客房|房费|旅馆|宾馆|客栈|民宿|驿站/],
+    ['市内交通', /滴滴|出租|网约|客运|打车|乘车|地铁|公交|出行|代驾|租车|交运|交通运输服务|停车|通行费|路桥|高速/],
+    ['通讯网络', /电信|移动|联通|通信|网络|宽带/],
+    ['水电燃气', /供电|电力|电网|水务|自来水|燃气|天然气|热力/],
+    ['办公用品', /办公|文具|纸业|用品|耗材|打印|硒鼓|墨盒/],
+    ['数码设备', /电脑|电子|科技|数码|设备|仪器|软件|信息/],
+    ['咨询服务', /咨询|顾问|会计师|税务师|律师|法律|审计|评估/],
+    ['广告服务', /广告|传媒|传播|文化传媒|会展|展览|装饰/],
+    ['物业服务', /物业|保洁|清洁|租赁|房租/],
+    ['医疗健康', /医院|药房|药业|医药|医疗|诊所|体检/],
+    ['教育培训', /教育|培训|学校|书店|图书/]
+  ];
+
+  // 与管家 stCategorize(fields, text) 一致：票种优先 → 项目+销售方 → OCR 全文兜底
+  function stCategorize(fields, text) {
+    var f = fields || {};
+    var t = String(f.invoice_type || '');
+    if (/航空|行程单|机票/.test(t) || f.flight_no || f.ticket_no) return CAT_FLIGHT;
+    if (/铁路|火车/.test(t) || f.train_no || f.e_ticket_no) return CAT_TRAIN;
+    var s = String(f.items || '') + ' ' + String(f.seller_name || '');
+    if (/铁路|12306|火车|高铁/.test(s)) return CAT_TRAIN;
+    if (/航空|行程单|机票|航班/.test(s)) return CAT_FLIGHT;
+    for (var i = 0; i < CAT_RULES.length; i++) {
+      if (CAT_RULES[i][1].test(s)) return CAT_RULES[i][0];
+    }
+    if (text) {
+      var full = String(text).slice(0, 900);
+      if (/铁路|12306|火车|高铁|动车|乘车日期/.test(full)) return CAT_TRAIN;
+      if (/航空|航班|行程单|机票/.test(full)) return CAT_FLIGHT;
+      for (var j = 0; j < CAT_RULES.length; j++) {
+        if (CAT_RULES[j][1].test(full)) return CAT_RULES[j][0];
+      }
+    }
     return CAT_OTHER;
   }
+
+  // 兼容旧接口：仅凭文本分类
+  function guessCat(text) { return stCategorize({}, text); }
 
   // 20 位纯数字号码且无销售方 → 铁路电子客票
   function isRailNo(no, seller) {
@@ -151,6 +192,7 @@
       if (it.to == null) it.to = '';
       if (it.travelDate == null) it.travelDate = '';
       if (it.trainNo == null) it.trainNo = '';
+      it.category = catFix(it.category);
       if (CATS.indexOf(it.category) < 0) it.category = CAT_OTHER;
     });
     o.paper.forEach(function (p) {
@@ -159,6 +201,7 @@
       if (p.to == null) p.to = '';
       if (p.travelDate == null) p.travelDate = '';
       if (p.trainNo == null) p.trainNo = '';
+      p.category = catFix(p.category);
       if (CATS.indexOf(p.category) < 0) p.category = CAT_OTHER;
     });
     return o;
@@ -193,16 +236,15 @@
   }
 
   function orderSum(o) {
-    var invTotal = 0, noTax = 0, tax = 0, paperTotal = 0, n = 0;
+    var invTotal = 0, noTax = 0, tax = 0, paperTotal = 0;
+    var count = (o.items || []).length, paperCount = (o.paper || []).length;
     (o.items || []).forEach(function (it) {
       if (it.amountTax != null) invTotal += it.amountTax;
       if (it.amountNoTax != null) noTax += it.amountNoTax;
       if (it.tax != null) tax += it.tax;
-      n++;
     });
     (o.paper || []).forEach(function (p) {
       if (p.total != null) paperTotal += p.total;
-      n++;
     });
     var days = tripDays(o);
     var daily = Number(o.dailyAllowance);
@@ -214,18 +256,19 @@
     return {
       invTotal: r2(invTotal), noTax: r2(noTax), tax: r2(tax),
       paperTotal: r2(paperTotal), allowance: allowance, days: days,
-      total: total, prepaid: prepaid, settle: r2(total - prepaid), count: n
+      total: total, prepaid: prepaid, settle: r2(total - prepaid),
+      count: count, paperCount: paperCount, nTotal: count + paperCount
     };
   }
 
-  // 分类汇总：类别 → {count, amt}，金额降序
+  // 分类汇总：类别 → {count, amt}，金额降序（与管家 groupByCat 一致）
   function catSummary(o) {
     var m = {};
     function add(cat, amt) {
-      var c = cat || CAT_OTHER;
+      var c = catFix(cat);
       if (!m[c]) m[c] = { count: 0, amt: 0 };
       m[c].count++;
-      m[c].amt += (amt || 0);
+      if (amt != null) m[c].amt += Number(amt) || 0;
     }
     (o.items || []).forEach(function (it) { add(it.category, it.amountTax); });
     (o.paper || []).forEach(function (p) { add(p.category, p.total); });
@@ -269,11 +312,17 @@
     var amtNo = money(f.amountNoTax, null);
     var tax = money(f.taxAmount, null);
     if (tax == null && amtTax != null && amtNo != null) tax = Math.round((amtTax - amtNo) * 100) / 100;
-    var text = [f.invoiceType, f.sellerName, f.itemName, f.invoiceRemark, f.name, f._ocrText].join(' ');
-    var cat = guessCat(text);
+    var text = String(f._ocrText || '');
+    var fields = {
+      invoice_type: f.invoiceType || '',
+      items: f.itemName || '',
+      seller_name: f.sellerName || ''
+    };
+    var cat = stCategorize(fields, text);
     var no = String(f.invoiceNo || '').replace(/\s+/g, '');
     var seller = f.sellerName || '';
-    if (isRailNo(no, seller)) { cat = CAT_TRAIN; if (!seller) seller = '中国铁路'; }
+    if (isRailNo(no, seller)) cat = CAT_TRAIN;
+    if (cat === CAT_TRAIN) seller = '中国铁路';
     var tv = parseTravel(f._ocrText || text, cat);
     return {
       key: recKey(f),
@@ -294,12 +343,43 @@
   }
 
   // ---------------------------------------------------------------- 渲染
+  // 类别纠正（与管家一致）：①与最新识别结果同步 ②20位号码且无销售方→火车票 ③火车票销售方统一「中国铁路」
+  function refreshCategories() {
+    var files = currentFiles();
+    if (!files.length) return;
+    var byId = {}, byKey = {};
+    files.forEach(function (f) {
+      var it = fileToItem(f);
+      if (f.id) byId[f.id] = it;
+      if (it.key) byKey[it.key] = it;
+    });
+    var changed = false;
+    state.orders.forEach(function (o) {
+      (o.items || []).forEach(function (it) {
+        var fresh = (it.fileId && byId[it.fileId]) || (it.key && byKey[it.key]) || null;
+        if (fresh && fresh.category && fresh.category !== it.category) {
+          it.category = fresh.category;
+          if (fresh.seller) it.seller = fresh.seller;
+          changed = true;
+        }
+        if (it.category === CAT_OTHER && /^\d{20}$/.test(String(it.invoiceNo || '')) && !it.seller) {
+          it.category = CAT_TRAIN; it.seller = '中国铁路'; changed = true;
+        }
+        if (it.category === CAT_TRAIN && it.seller !== '中国铁路') {
+          it.seller = '中国铁路'; changed = true;
+        }
+      });
+    });
+    if (changed) save();
+  }
+
   function mount() {
     if (!state.mounted) {
       state.mounted = true;
       load();
       if (!state.activeId && state.orders.length) state.activeId = state.orders[0].id;
     }
+    refreshCategories();
     render();
   }
 
@@ -340,7 +420,7 @@
       return '<div class="rb-item' + on + '" onclick="Rb.select(\'' + o.id + '\')">' +
         '<div class="rb-item-t"><span>' + esc(o.title || '未命名报销单') + '</span>' +
         '<span class="rb-badge rb-st-' + STATUS.indexOf(o.status) + '">' + esc(o.status) + '</span></div>' +
-        '<div class="rb-item-m"><span>' + esc(o.createdAt || '') + '</span><span>' + s.count + ' 张</span><span>￥' + fmt(s.total) + '</span></div>' +
+        '<div class="rb-item-m"><span>' + esc(o.createdAt || '') + '</span><span>' + s.nTotal + ' 张</span><span>￥' + fmt(s.total) + '</span></div>' +
         '</div>';
     }).join('');
   }
@@ -817,11 +897,16 @@
           var m = text.match(/(?:¥|￥)\s*(\d[\d,]*\.\d{2})/);
           if (m) total = money(m[1], 0) || 0;
         }
-        var cat = guessCat(text);
+        // 与管家 loadPaperFiles 一致：出租车票直接归市内交通
+        var isTaxi = /出租车|出租汽车|机打发票/.test(text);
+        var cat = isTaxi ? CAT_CITY : stCategorize({}, text);
         var tv = parseTravel(text, cat);
+        var sm = text.match(/(?:销售方|收款单位|名称)\s*[:：]?\s*([\u4e00-\u9fa5A-Za-z0-9（）()]{4,30})/);
+        var desc = isTaxi ? '市内交通' : (sm ? sm[1] : name);
         o.paper.push({
-          id: newId(), category: cat, date: normDate(text) || todayStr(),
-          summary: '', total: total || null, file: name,
+          id: newId(), category: cat,
+          date: tv.travelDate || normDate(text) || todayStr(),
+          summary: String(desc).slice(0, 60), total: total || null, file: name,
           from: tv.from, to: tv.to, travelDate: tv.travelDate, trainNo: tv.trainNo
         });
         added++;
@@ -917,195 +1002,242 @@
   }
 
   // ---------------------------------------------------------------- 人民币大写
-  var DIG = '零壹贰叁肆伍陆柒捌玖';
-  function rmbUpper(amt) {
-    var v = money(amt, 0) || 0;
-    var neg = v < 0; v = Math.abs(v);
-    var cents = Math.round(v * 100);
-    var yuan = Math.floor(cents / 100), jiao = Math.floor(cents / 10) % 10, fen = cents % 10;
+  // 与管家 rmbUpper 逐字一致的逐位算法（万仟佰拾元角分）
+  function rmbUpper(n) {
+    if (n == null || !isFinite(n)) return '';
+    var digits = '零壹贰叁肆伍陆柒捌玖';
+    var units = ['分', '角', '元', '拾', '佰', '仟', '万', '拾', '佰', '仟', '亿'];
+    var cents = Math.round(n * 100);
     if (cents === 0) return '零元整';
-
-    var units = ['', '拾', '佰', '仟'];
-    var big = ['', '万', '亿'];
-    function four(n) {
-      var s = '', zero = false;
-      for (var i = 3; i >= 0; i--) {
-        var d = Math.floor(n / Math.pow(10, i)) % 10;
-        if (d === 0) { if (s) zero = true; }
-        else {
-          if (zero) { s += '零'; zero = false; }
-          s += DIG[d] + units[i];
-        }
-      }
-      return s;
-    }
-    var head = '';
-    if (yuan === 0) head = '零';
-    else {
-      var groups = [];
-      var n = yuan;
-      while (n > 0) { groups.push(n % 10000); n = Math.floor(n / 10000); }
-      var parts = [];
-      for (var gi = groups.length - 1; gi >= 0; gi--) {
-        var g = groups[gi];
-        if (g === 0) {
-          var hasAbove = false;
-          for (var k = 0; k < gi; k++) if (groups[k] !== 0) hasAbove = true;
-          if (parts.length && hasAbove) {
-            if (parts[parts.length - 1].slice(-1) !== '零') parts.push('零');
-          }
-          continue;
-        }
-        var seg = four(g);
-        if (parts.length && g < 1000 && parts[parts.length - 1].slice(-1) !== '零') parts.push('零');
-        parts.push(seg + (big[gi] || ''));
-      }
-      head = parts.join('').replace(/零+$/, '');
-    }
-    var tail;
-    if (jiao === 0 && fen === 0) tail = '元整';
-    else if (jiao === 0) tail = '元零' + DIG[fen] + '分';
-    else if (fen === 0) tail = '元' + DIG[jiao] + '角整';
-    else tail = '元' + DIG[jiao] + '角' + DIG[fen] + '分';
-    return (neg ? '负' : '') + head + tail;
+    var s = '', i = 0;
+    while (cents > 0) { s = digits[cents % 10] + units[i] + s; cents = Math.floor(cents / 10); i++; }
+    s = s.replace(/零[仟佰拾]/g, '零').replace(/零{2,}/g, '零').replace(/零([万亿])/g, '$1')
+         .replace(/零元/g, '元').replace(/零角零分/g, '整').replace(/零分/g, '整').replace(/^元/, '零元');
+    if (!/[角分整]$/.test(s)) s += '整';
+    return s;
   }
 
-  // ---------------------------------------------------------------- 报销单表格（HTML）
-  // 列组：起讫时间及地点 | 车船费 | 出差补助费 | 住宿费 | 其他
-  function reportRows(o, s) {
-    var rows = [];
-    function push(date, place, fare, allow, hotel, other) {
-      rows.push({ date: date || '', place: place || '', fare: fare, allow: allow, hotel: hotel, other: other });
+  // ---------------------------------------------------------------- 《旅差费报销单》画布直绘
+  // 版式/坐标/字号/颜色逐行移植自「差旅发票管家」renderOrderPng：
+  // 横向 A4 @150dpi 1754×1240；起讫+车船费仅火车票/机票（含纸质）；
+  // 住宿费栏仅电子住宿票（日数1、标准=金额）；其余电子票+全部纸质进「其他」栏
+  // 按类别合并求和（N张）、OTH_ORDER 排序；出差补助汇总填第一行。
+  function renderOrderPng(o) {
+    var s = orderSum(o);
+    var W = 1754, H = 1240;
+    var cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    var ctx = cv.getContext('2d');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+    var BLUE = '#1a5fb4', INK = '#111';
+    var FONT = "'SimSun','Microsoft YaHei',serif";
+    function clip(t, w) {
+      t = String(t == null ? '' : t);
+      if (!t) return '';
+      while (ctx.measureText(t).width > w && t.length > 2) t = t.slice(0, -2);
+      return t;
     }
-    // 火车票/机票：逐张列起讫，按乘车日期升序
-    var trips = [];
-    (o.items || []).forEach(function (it) {
-      if (it.category === CAT_TRAIN || it.category === CAT_FLIGHT) {
-        trips.push({
-          date: it.travelDate || it.date || '',
-          place: (it.from && it.to ? it.from + '—' + it.to + ' ' : '') +
-            (it.category === CAT_TRAIN ? '火车' : '飞机') + (it.trainNo ? it.trainNo : ''),
-          amt: it.amountTax || 0, cat: it.category
-        });
-      }
-    });
-    (o.paper || []).forEach(function (p) {
-      if (p.category === CAT_TRAIN || p.category === CAT_FLIGHT) {
-        trips.push({
-          date: p.travelDate || p.date || '',
-          place: (p.from && p.to ? p.from + '—' + p.to + ' ' : '') +
-            (p.category === CAT_TRAIN ? '火车' : '飞机') + (p.trainNo ? p.trainNo : ''),
-          amt: p.total || 0, cat: p.category
-        });
-      }
-    });
-    trips.sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
-    trips.forEach(function (t) { push(t.date, t.place || t.cat, t.amt, null, null, null); });
-
-    // 住宿费：电子票逐张（销售方），纸质合并
-    var hotelPaper = 0, hotelPaperN = 0;
-    (o.items || []).forEach(function (it) {
-      if (it.category === CAT_HOTEL) push(it.date, it.seller || '住宿费', null, null, it.amountTax || 0, null);
-    });
-    (o.paper || []).forEach(function (p) {
-      if (p.category === CAT_HOTEL) { hotelPaper += p.total || 0; hotelPaperN++; }
-    });
-    if (hotelPaperN) push('', '住宿费（纸质 ' + hotelPaperN + ' 张）', null, null, hotelPaper, null);
-
-    // 其他：按类别合并「类别（N张）」
-    var otherM = {}, otherOrder = [];
-    function addOther(cat, amt) {
-      if (!otherM[cat]) { otherM[cat] = { n: 0, amt: 0 }; otherOrder.push(cat); }
-      otherM[cat].n++; otherM[cat].amt += amt || 0;
+    function md(iso) {
+      var m = String(iso || '').match(/(\d{4})-(\d{2})-(\d{2})/);
+      return m ? [String(+m[2]), String(+m[3])] : ['', ''];
     }
-    (o.items || []).forEach(function (it) {
-      if (it.category !== CAT_TRAIN && it.category !== CAT_FLIGHT && it.category !== CAT_HOTEL) {
-        addOther(it.category, it.amountTax);
-      }
+
+    // 标题 + 双下划线
+    ctx.fillStyle = BLUE; ctx.font = 'bold 52px ' + FONT;
+    var title = '旅 差 费 报 销 单';
+    ctx.fillText(title, W / 2 - ctx.measureText(title).width / 2, 78);
+    ctx.strokeStyle = BLUE; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(W / 2 - 260, 92); ctx.lineTo(W / 2 + 260, 92); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(W / 2 - 260, 98); ctx.lineTo(W / 2 + 260, 98); ctx.stroke();
+
+    // 部门 / 填报日期 / 附单据共N张
+    ctx.font = '24px ' + FONT; ctx.fillStyle = BLUE;
+    ctx.fillText('部门：', 70, 140);
+    ctx.fillStyle = INK; ctx.fillText(String(o.dept || ''), 145, 140);
+    ctx.fillStyle = BLUE; ctx.fillText('填报日期：', 620, 140);
+    var fc = (o.createdAt || todayStr()).split('-');
+    ctx.fillStyle = INK;
+    ctx.fillText(fc[0] + ' 年 ' + (+fc[1] || '') + ' 月 ' + (+fc[2] || '') + ' 日', 745, 140);
+    ctx.fillStyle = BLUE; ctx.fillText('附单据共', 1480, 140);
+    ctx.fillStyle = INK; ctx.fillText(String(s.count + s.paperCount), 1590, 140);
+    ctx.fillStyle = BLUE; ctx.fillText('张', 1625, 140);
+
+    // 表头信息行：姓名 | 出差事由 | 出差日期
+    var T0 = 165, RH = 52;
+    ctx.strokeStyle = BLUE; ctx.lineWidth = 1.5;
+    function box(x, y, w, h) { ctx.strokeRect(x, y, w, h); }
+    function vline(x, y1, y2) { ctx.beginPath(); ctx.moveTo(x, y1); ctx.lineTo(x, y2); ctx.stroke(); }
+    box(70, T0, 1614, RH);
+    [150, 470, 560, 1130, 1230].forEach(function (x) { vline(x, T0, T0 + RH); });
+    ctx.fillStyle = BLUE; ctx.font = '24px ' + FONT;
+    ctx.fillText('姓名', 85, T0 + 34);
+    ctx.fillText('出差', 480, T0 + 22); ctx.fillText('事由', 480, T0 + 46);
+    ctx.fillText('出差', 1140, T0 + 22); ctx.fillText('日期', 1140, T0 + 46);
+    ctx.fillStyle = INK;
+    ctx.fillText(clip(o.applicant, 300), 165, T0 + 34);
+    ctx.fillText(clip(o.reason, 550), 575, T0 + 34);
+    var sd = (o.startDate || '').split('-'), ed = (o.endDate || '').split('-');
+    ctx.font = '22px ' + FONT;
+    ctx.fillText('自 ' + (sd[0] || '    ') + ' 年 ' + (+sd[1] || '  ') + ' 月 ' + (+sd[2] || '  ') + ' 日', 1245, T0 + 22);
+    ctx.fillText('至 ' + (ed[0] || '    ') + ' 年 ' + (+ed[1] || '  ') + ' 月 ' + (+ed[2] || '  ') + ' 日  共 ' + (s.days != null ? s.days : '  ') + ' 天', 1245, T0 + 46);
+
+    // 明细大表：组头 + 列头
+    var G0 = T0 + RH, H1 = 46, H2 = 40;
+    var C = {
+      trip: [70, 128, 186, 350, 408, 466, 640],   // 月 日 起 月 日 讫
+      veh: [640, 760, 900],                       // 类别 金额
+      sub: [900, 980, 1080, 1220],                // 日数 标准 金额
+      hot: [1220, 1300, 1400, 1490],              // 日数 标准 金额
+      oth: [1490, 1584, 1684]                     // 摘要 金额
+    };
+    var RIGHT = 1684;
+    box(70, G0, RIGHT - 70, H1);
+    ctx.fillStyle = BLUE; ctx.font = '24px ' + FONT;
+    var groups = [[70, 640, '起讫时间及地点'], [640, 900, '车 船 费'], [900, 1220, '出差补助费'], [1220, 1490, '住 宿 费'], [1490, RIGHT, '其 他']];
+    groups.forEach(function (g) {
+      vline(g[1], G0, G0 + H1);
+      ctx.fillText(g[2], (g[0] + g[1]) / 2 - ctx.measureText(g[2]).width / 2, G0 + 31);
     });
-    (o.paper || []).forEach(function (p) {
-      if (p.category !== CAT_TRAIN && p.category !== CAT_FLIGHT && p.category !== CAT_HOTEL) {
-        addOther(p.category, p.total);
-      }
-    });
-    otherOrder.forEach(function (c) {
-      push('', c + '（' + otherM[c].n + '张）', null, null, null, Math.round(otherM[c].amt * 100) / 100);
+    var G1 = G0 + H1;
+    box(70, G1, RIGHT - 70, H2);
+    ctx.font = '21px ' + FONT;
+    var subHeads = [
+      [C.trip[0], C.trip[1], '月'], [C.trip[1], C.trip[2], '日'], [C.trip[2], C.trip[3], '起'],
+      [C.trip[3], C.trip[4], '月'], [C.trip[4], C.trip[5], '日'], [C.trip[5], C.trip[6], '讫'],
+      [C.veh[0], C.veh[1], '类别'], [C.veh[1], C.veh[2], '金 额'],
+      [C.sub[0], C.sub[1], '日数'], [C.sub[1], C.sub[2], '标准'], [C.sub[2], C.sub[3], '金 额'],
+      [C.hot[0], C.hot[1], '日数'], [C.hot[1], C.hot[2], '标准'], [C.hot[2], C.hot[3], '金 额'],
+      [C.oth[0], C.oth[1], '摘 要'], [C.oth[1], C.oth[2], '金 额']
+    ];
+    subHeads.forEach(function (h) {
+      if (h[1] < RIGHT) vline(h[1], G1, G1 + H2);
+      ctx.fillText(h[2], (h[0] + h[1]) / 2 - ctx.measureText(h[2]).width / 2, G1 + 28);
     });
 
-    // 出差补助
-    if (s.allowance) {
-      push('', '出差补助：' + s.days + ' 天 × ' + fmt(o.dailyAllowance) + ' 元', null, s.allowance, null, null);
+    // 数据分栏（与管家 isTraffic/isHotel/OTH_ORDER 完全一致）
+    var all = (o.items || []).map(function (it) {
+      return { src: 'e', category: catFix(it.category), total: it.amountTax,
+               seller: it.seller, desc: it.summary, date: it.date,
+               from: it.from, to: it.to, toDate: it.toDate,
+               travelDate: it.travelDate, trainNo: it.trainNo };
+    }).concat((o.paper || []).map(function (p) {
+      return { src: 'p', category: catFix(p.category), total: p.total,
+               seller: '', desc: p.summary, date: p.date,
+               from: p.from, to: p.to, toDate: p.toDate,
+               travelDate: p.travelDate, trainNo: p.trainNo };
+    }));
+    function isTraffic(r) { return r.category === CAT_TRAIN || r.category === CAT_FLIGHT; }
+    function isHotel(r) { return r.src === 'e' && (r.category === '住宿' || r.category === '住宿服务'); }
+    var traffic = all.filter(isTraffic).sort(function (a, b) {
+      return String(a.travelDate || a.date || '9999').localeCompare(String(b.travelDate || b.date || '9999'));
+    });
+    var hotels = all.filter(isHotel);
+    var othGroups = {};
+    all.forEach(function (r) {
+      if (isTraffic(r) || isHotel(r)) return;
+      var k = catFix(r.category);
+      if (!othGroups[k]) othGroups[k] = { category: k, total: 0, n: 0 };
+      if (r.total != null) othGroups[k].total += Number(r.total) || 0;
+      othGroups[k].n++;
+    });
+    var others = Object.keys(othGroups).map(function (k) { return othGroups[k]; }).sort(function (a, b) {
+      var d = othRank(a.category) - othRank(b.category);
+      return d !== 0 ? d : b.total - a.total;
+    });
+    var nRows = Math.max(6, traffic.length + (s.allowance > 0 ? 1 : 0), hotels.length, others.length);
+    var BODY = G1 + H2;
+    var rowH = Math.min(56, Math.floor((H - BODY - 200) / (nRows + 1)));
+    ctx.font = '20px ' + FONT;
+    function cellText(t, x1, x2, y, align) {
+      ctx.fillStyle = INK;
+      var t2 = clip(t, x2 - x1 - 10);
+      var w = ctx.measureText(t2).width;
+      ctx.fillText(t2, align === 'r' ? x2 - 6 - w : align === 'c' ? (x1 + x2) / 2 - w / 2 : x1 + 6, y);
     }
-    while (rows.length < 8) push('', '', null, null, null, null);
-    return rows;
-  }
+    var sumVeh = 0, sumHot = 0, sumOth = 0;
+    for (var i = 0; i < nRows; i++) {
+      var y = BODY + i * rowH;
+      box(70, y, RIGHT - 70, rowH);
+      [C.trip, C.veh, C.sub, C.hot, C.oth].forEach(function (arr) {
+        for (var k = 1; k < arr.length - 1; k++) vline(arr[k], y, y + rowH);
+      });
+      [640, 900, 1220, 1490].forEach(function (x) { vline(x, y, y + rowH); });
+      var ty = y + rowH / 2 + 7;
+      var tr = traffic[i];
+      if (tr) {
+        var d1 = md(tr.travelDate || tr.date), d2 = md(tr.toDate || tr.travelDate || tr.date);
+        cellText(d1[0], C.trip[0], C.trip[1], ty, 'c');
+        cellText(d1[1], C.trip[1], C.trip[2], ty, 'c');
+        cellText(tr.from || '', C.trip[2], C.trip[3], ty);
+        cellText(d2[0], C.trip[3], C.trip[4], ty, 'c');
+        cellText(d2[1], C.trip[4], C.trip[5], ty, 'c');
+        cellText(tr.to || '', C.trip[5], C.trip[6], ty);
+        var label = tr.category === CAT_TRAIN ? '火车' + (tr.trainNo || '')
+                  : tr.category === CAT_FLIGHT ? '飞机' + (tr.trainNo || '')
+                  : (tr.trainNo || '汽车');
+        cellText(label, C.veh[0], C.veh[1], ty);
+        if (tr.total != null) { cellText(tr.total.toFixed(2), C.veh[1], C.veh[2], ty, 'r'); sumVeh += tr.total; }
+      }
+      // 出差补助：第一行填汇总
+      if (i === 0 && s.allowance > 0) {
+        cellText(s.days != null ? String(s.days) : '', C.sub[0], C.sub[1], ty, 'c');
+        cellText(Number(o.dailyAllowance) > 0 ? Number(o.dailyAllowance).toFixed(2) : '', C.sub[1], C.sub[2], ty, 'r');
+        cellText(s.allowance.toFixed(2), C.sub[2], C.sub[3], ty, 'r');
+      }
+      var ho = hotels[i];
+      if (ho) {
+        if (!tr) cellText(ho.seller || ho.desc || '', C.trip[2], C.trip[3], ty);
+        cellText('1', C.hot[0], C.hot[1], ty, 'c');
+        if (ho.total != null) {
+          cellText(ho.total.toFixed(2), C.hot[1], C.hot[2], ty, 'r');
+          cellText(ho.total.toFixed(2), C.hot[2], C.hot[3], ty, 'r');
+          sumHot += ho.total;
+        }
+      }
+      var ot = others[i];
+      if (ot) {
+        cellText(ot.n > 1 ? ot.category + '（' + ot.n + '张）' : ot.category, C.oth[0], C.oth[1], ty);
+        if (Math.abs(ot.total) > 0.004) { cellText(ot.total.toFixed(2), C.oth[1], C.oth[2], ty, 'r'); sumOth += ot.total; }
+      }
+    }
+    // 小计行
+    var ySub = BODY + nRows * rowH;
+    box(70, ySub, RIGHT - 70, rowH);
+    [640, 760, 900, 980, 1080, 1220, 1300, 1400, 1490, 1584].forEach(function (x) { vline(x, ySub, ySub + rowH); });
+    ctx.fillStyle = BLUE; ctx.font = '22px ' + FONT;
+    ctx.fillText('小    计', 280, ySub + rowH / 2 + 8);
+    ctx.font = '20px ' + FONT;
+    cellText(sumVeh ? sumVeh.toFixed(2) : '', 760, 900, ySub + rowH / 2 + 7, 'r');
+    cellText(s.allowance ? s.allowance.toFixed(2) : '', 1080, 1220, ySub + rowH / 2 + 7, 'r');
+    cellText(sumHot ? sumHot.toFixed(2) : '', 1400, 1490, ySub + rowH / 2 + 7, 'r');
+    cellText(sumOth ? sumOth.toFixed(2) : '', 1584, RIGHT, ySub + rowH / 2 + 7, 'r');
 
-  function buildReportHtml(o, s, forPrint) {
-    var rows = reportRows(o, s);
-    var fareSum = 0, allowSum = 0, hotelSum = 0, otherSum = 0;
-    rows.forEach(function (r) {
-      fareSum += r.fare || 0; allowSum += r.allow || 0;
-      hotelSum += r.hotel || 0; otherSum += r.other || 0;
-    });
+    // 总计金额（大写）
+    var yTot = ySub + rowH;
+    box(70, yTot, RIGHT - 70, 64);
+    vline(1220, yTot, yTot + 64);
+    ctx.fillStyle = BLUE; ctx.font = '23px ' + FONT;
+    ctx.fillText('总计金额', 90, yTot + 26); ctx.fillText('（大写）', 90, yTot + 52);
+    ctx.fillStyle = INK; ctx.font = '26px ' + FONT;
+    ctx.fillText(rmbUpper(s.total), 220, yTot + 40);
+    ctx.font = '22px ' + FONT;
+    ctx.fillText('（小写 ¥' + s.total.toFixed(2) + '）', 900, yTot + 40);
+    ctx.fillStyle = BLUE;
+    ctx.fillText('预支 ________  核销 ________  退补 ________', 1240, yTot + 40);
 
-    var body = rows.map(function (r, i) {
-      var d = '';
-      if (r.date && r.date.length >= 10) d = Number(r.date.slice(5, 7)) + '.' + Number(r.date.slice(8, 10));
-      var blank = !r.place && r.fare == null && r.allow == null && r.hotel == null && r.other == null;
-      return '<tr>' +
-        '<td class="c">' + (blank ? '' : (i + 1)) + '</td>' +
-        '<td class="c">' + d + '</td>' +
-        '<td>' + esc(r.place) + '</td>' +
-        '<td class="r">' + (r.fare != null ? fmt(r.fare) : '') + '</td>' +
-        '<td class="r">' + (r.allow != null ? fmt(r.allow) : '') + '</td>' +
-        '<td class="r">' + (r.hotel != null ? fmt(r.hotel) : '') + '</td>' +
-        '<td class="r">' + (r.other != null ? fmt(r.other) : '') + '</td>' +
-        '</tr>';
-    }).join('');
+    // 签字行
+    ctx.fillStyle = BLUE; ctx.font = '24px ' + FONT;
+    var ySig = yTot + 64 + 44;
+    ctx.fillText('主管', 220, ySig); ctx.fillText('部门', 620, ySig);
+    ctx.fillText('审核', 1020, ySig); ctx.fillText('填报人', 1420, ySig);
+    ctx.fillStyle = INK; ctx.fillText(String(o.applicant || ''), 1510, ySig);
 
-    var settleTxt = s.settle >= 0 ? '应补：￥' + fmt(s.settle) : '应退：￥' + fmt(-s.settle);
-    var now = new Date();
-
-    return '<div class="rb-report">' +
-      '<div class="t">旅 差 费 报 销 单</div>' +
-      '<div class="sub"><span></span><span>填报日期：' +
-        now.getFullYear() + ' 年 ' + (now.getMonth() + 1) + ' 月 ' + now.getDate() + ' 日</span></div>' +
-      '<div class="info"><span>部门：' + esc(o.dept || '') + '</span>' +
-        '<span>姓名：' + esc(o.applicant || '') + '</span>' +
-        '<span>附单据共 ' + s.count + ' 张</span></div>' +
-      '<div class="info"><span>出差事由：' + esc(o.reason || '') + '</span>' +
-        '<span>出差日期：' + (o.startDate && o.endDate
-          ? '自 ' + o.startDate + ' 至 ' + o.endDate + ' 共 ' + s.days + ' 天' : '') + '</span></div>' +
-      '<table>' +
-      '<thead>' +
-      '<tr class="hd"><th rowspan="2" style="width:6%">序号</th><th rowspan="2" style="width:7%">月日</th>' +
-        '<th rowspan="2" style="width:33%">起讫时间及地点</th>' +
-        '<th colspan="4">金　　额</th></tr>' +
-      '<tr class="hd"><th style="width:13%">车船费</th><th style="width:14%">出差补助费</th>' +
-        '<th style="width:13%">住宿费</th><th style="width:14%">其他</th></tr>' +
-      '</thead><tbody>' + body +
-      '<tr class="sum"><td class="c" colspan="3">小　　计</td>' +
-        '<td class="r">' + (fareSum ? fmt(fareSum) : '') + '</td>' +
-        '<td class="r">' + (allowSum ? fmt(allowSum) : '') + '</td>' +
-        '<td class="r">' + (hotelSum ? fmt(hotelSum) : '') + '</td>' +
-        '<td class="r">' + (otherSum ? fmt(otherSum) : '') + '</td></tr>' +
-      '<tr class="sum"><td colspan="3">总计金额（大写）：' + rmbUpper(s.total) + '</td>' +
-        '<td colspan="4" class="r">小写：￥' + fmt(s.total) + '</td></tr>' +
-      '<tr class="sum"><td colspan="3">预支：￥' + fmt(s.prepaid || 0) + '</td>' +
-        '<td colspan="2" class="c">核销：￥' + fmt(s.total) + '</td>' +
-        '<td colspan="2" class="r">' + settleTxt + '</td></tr>' +
-      '<tr class="sign"><td colspan="4">主管：' + esc(o.supervisor || '') + '</td>' +
-        '<td colspan="2">审核：' + esc(o.auditor || '') + '</td>' +
-        '<td colspan="2">填报人：' + esc(o.filer || o.applicant || '') + '</td></tr>' +
-      '</tbody></table>' +
-      '<div class="foot">' + esc(o.title || '') + ' · 状态：' + esc(o.status || '') + '</div>' +
-      '</div>';
+    return cv.toDataURL('image/png');
   }
 
   // ---------------------------------------------------------------- 预览与 PDF
   function preview() {
     var o = active(); if (!o) return;
-    var s = orderSum(o);
     var prev = $('rbPreviewMask'); if (prev) prev.remove();
     var mask = document.createElement('div');
     mask.className = 'rb-mask rb-preview-mask';
@@ -1113,10 +1245,10 @@
     mask.innerHTML =
       '<div class="rb-preview-box">' +
         '<div class="rb-preview-head">' +
-          '<span>报销单预览</span>' +
+          '<span>报销单导出预览（火车票/机票按乘车日期先后填入起讫栏）</span>' +
           '<span class="rb-note">发现填写不对？点「返回修改」调整日期、起讫、金额或类别后重新预览。</span>' +
         '</div>' +
-        '<div class="rb-preview-body">' + buildReportHtml(o, s) + '</div>' +
+        '<div class="rb-preview-body"><img class="rb-preview-img" src="' + renderOrderPng(o) + '" alt="报销单预览"></div>' +
         '<div class="rb-preview-foot">' +
           '<button class="btn" onclick="Rb.closePreview()">返回修改</button>' +
           '<button class="btn btn-primary" onclick="Rb.exportPdf()">确认导出 PDF</button>' +
@@ -1127,70 +1259,6 @@
 
   function closePreview() {
     var m = $('rbPreviewMask'); if (m) m.remove();
-  }
-
-  // 用离屏 DOM + canvas 把报销单画成位图（供内置 PDF 引擎嵌入）
-  function renderReportCanvas(o, s) {
-    return new Promise(function (resolve, reject) {
-      try {
-        // A4 横版 297×210mm，边距 10mm，内容 277×190mm @ 3.78px/mm ≈ 1047×718
-        var PXMM = 4;                       // 4px/mm → 1108×760，约 96dpi 打印清晰
-        var W = Math.round(277 * PXMM), H = Math.round(190 * PXMM);
-        var holder = document.createElement('div');
-        holder.style.cssText = 'position:fixed;left:-99999px;top:0;width:' + W + 'px;background:#fff;z-index:-1;';
-        holder.innerHTML = buildReportHtml(o, s);
-        document.body.appendChild(holder);
-        var rep = holder.firstChild;
-        rep.style.width = W + 'px';
-        // 等字体/布局稳定
-        requestAnimationFrame(function () {
-          setTimeout(function () {
-            try {
-              var h = Math.max(rep.scrollHeight, 1);
-              var scale = Math.min(1, H / h);   // 内容超高时整体等比压缩到一页内
-              var cv = document.createElement('canvas');
-              cv.width = W; cv.height = H;
-              var ctx = cv.getContext('2d');
-              ctx.fillStyle = '#fff';
-              ctx.fillRect(0, 0, W, H);
-              // SVG foreignObject 快照渲染
-              var xml = new XMLSerializer().serializeToString(rep);
-              var styles =
-                '.rb-report{font-family:"SimSun","宋体",serif;color:#000;background:#fff;box-sizing:border-box;padding:2px}' +
-                '.rb-report .t{font-size:26px;text-align:center;letter-spacing:8px;margin:0 0 8px;font-weight:bold}' +
-                '.rb-report .sub{font-size:11px;display:flex;justify-content:space-between;margin-bottom:4px}' +
-                '.rb-report .info{font-size:13px;display:flex;justify-content:space-between;margin:6px 0}' +
-                '.rb-report table{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed}' +
-                '.rb-report th,.rb-report td{border:1px solid #000;padding:5px 4px;height:26px;overflow:hidden;word-break:break-all}' +
-                '.rb-report th{font-weight:normal;text-align:center}' +
-                '.rb-report .c{text-align:center}.rb-report .r{text-align:right}' +
-                '.rb-report .hd th{padding:2px 4px;height:auto}' +
-                '.rb-report .sum td{height:30px;font-size:13px}' +
-                '.rb-report .sign td{height:36px;font-size:13px}' +
-                '.rb-report .foot{font-size:10px;color:#333;margin-top:8px}';
-              var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '">' +
-                '<foreignObject width="100%" height="100%">' +
-                '<div xmlns="http://www.w3.org/1999/xhtml" style="transform:scale(' + scale + ');transform-origin:0 0;width:' + W + 'px">' +
-                '<style>' + styles + '</style>' + xml +
-                '</div></foreignObject></svg>';
-              var blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-              var url = URL.createObjectURL(blob);
-              var img = new Image();
-              img.onload = function () {
-                try {
-                  ctx.drawImage(img, 0, 0);
-                  URL.revokeObjectURL(url);
-                  holder.remove();
-                  resolve(cv.toDataURL('image/png'));
-                } catch (e) { URL.revokeObjectURL(url); holder.remove(); reject(e); }
-              };
-              img.onerror = function () { URL.revokeObjectURL(url); holder.remove(); reject(new Error('报销单渲染失败')); };
-              img.src = url;
-            } catch (e) { holder.remove(); reject(e); }
-          }, 60);
-        });
-      } catch (e) { reject(e); }
-    });
   }
 
   // 报销单专用 PDF 版式：A4 横版、单槽位、无页眉页脚水印
@@ -1221,12 +1289,12 @@
     if (!tauri()) { toast('导出 PDF 需要在程序内使用'); return; }
     try {
       if (typeof showLoading === 'function') showLoading('正在生成报销单...');
-      var dataUrl = await renderReportCanvas(o, s);
+      var dataUrl = renderOrderPng(o);
       // 解析位图尺寸
       var dims = await new Promise(function (resolve) {
         var im = new Image();
         im.onload = function () { resolve({ w: im.naturalWidth, h: im.naturalHeight }); };
-        im.onerror = function () { resolve({ w: 1108, h: 760 }); };
+        im.onerror = function () { resolve({ w: 1754, h: 1240 }); };
         im.src = dataUrl;
       });
       var name = '旅差费报销单_' + String(o.applicant || o.title || '未命名').replace(/[\\\/:*?"<>|]/g, '_') + '_' + todayStr() + '.pdf';
