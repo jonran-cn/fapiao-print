@@ -4,7 +4,7 @@
 
 ## 项目概览
 
-- **版本**: v2.7.2（数据源 `package.json`，`npm run bump` 同步到 Cargo.toml + tauri.conf.json；`Cargo.lock` 的 `ticketchan` 包版本行需手动同步）
+- **版本**: v2.7.3-beta.2（数据源 `package.json`，`npm run bump` 同步到 Cargo.toml + tauri.conf.json；`Cargo.lock` 的 `ticketchan` 包版本行需手动同步）
 - **技术栈**: Tauri 2.x (Rust) + 原生 HTML/CSS/JS（无框架、无打包）
 - **双版本**: 轻量版 / OCR 版（PP-OCRv6）；Cargo.toml 定义 `ocr` feature，`lib.rs` 按 `#[cfg(feature = "ocr")]` 条件注册命令，OCR 构建用 `tauri.ocr.conf.json` 叠加配置（仅追加 bundle.resources）
 - **目录结构**:
@@ -221,7 +221,7 @@ Rust generate_pdf_from_layout() — lopdf 直通管道 → 失败回退 printpdf
 
 **文件命令**（均为 `async fn` + `spawn_blocking`）：`copy_file`、`rename_file`（同盘原子 rename，跨盘 copy+delete）。
 
-**诊断导出**（右键菜单「📤 导出诊断信息」，issue #47 配套）：`diagnostics.rs` 的 `export_diagnostics` 生成「脱敏结构报告」供用户直接贴进 issue——用于替代「截图猜 + 反复要样本」。硬约束：**任何用户原文不得出现**——文本经 `invoice_engine::sanitize_text`（汉字→汉 / 数字→9 / 字母→A / 空格→·，标点保留、长度与字符类型序列完整）、文件名脱敏（去目录、保留扩展名）；结构数据原样（OFD 的 TextObject/ΔX/ΔY 数组、PDF 词级坐标、XML 字段有无、图片尺寸）。前端 `buildDiagSummary` 只允许布尔/枚举等固定词汇（该部分不脱敏）；报告 512KB 截断（按 char 边界）；报告头部含版本/构建/导出时间（时间由前端格式化传入）。
+**诊断导出**（右键菜单「📤 导出诊断信息」，issue #47 配套）：`diagnostics.rs` 的 `export_diagnostics` 生成「脱敏结构报告」供用户直接贴进 issue——用于替代「截图猜 + 反复要样本」。硬约束：**任何用户原文不得出现**——文本经 `invoice_engine::sanitize_text`（汉字→汉 / 数字→9 / 字母→A / 空格→·，标点保留、长度与字符类型序列完整）、文件名脱敏（去目录、保留扩展名）；结构数据原样（OFD 的 TextObject/ΔX/ΔY 数组、PDF 词级坐标与页面注标结构〔/Annots 形态、/AP /N 是流还是状态字典、Rect/BBox/Matrix、Group/SMask/资源键、固定词汇的子类型与脱敏状态名〕、XML 字段有无、图片尺寸）。前端 `buildDiagSummary` 只允许布尔/枚举等固定词汇（该部分不脱敏）；报告 512KB 截断（按 char 边界）；报告头部含版本/构建/导出时间（时间由前端格式化传入）。
 
 ### 设置持久化与更新检查
 

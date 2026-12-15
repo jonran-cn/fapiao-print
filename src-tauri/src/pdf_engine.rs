@@ -5009,7 +5009,7 @@ fn generate_pdf_from_layout_inner(
 /// Returns ((x1, y1, x2, y2), (width_pt, height_pt)).
 /// CropBox takes precedence over MediaBox (PDF spec 7.7.3.3).
 /// Walks up the page tree to inherit from parent nodes if not on the page itself.
-fn get_page_effective_box(source: &lopdf::Document, page_id: lopdf::ObjectId) -> Result<((f32, f32, f32, f32), (f32, f32)), String> {
+pub(crate) fn get_page_effective_box(source: &lopdf::Document, page_id: lopdf::ObjectId) -> Result<((f32, f32, f32, f32), (f32, f32)), String> {
     let mut current_id = page_id;
     let mut visited = std::collections::HashSet::new();
 
@@ -5107,7 +5107,7 @@ fn parse_box_array(box_obj: &lopdf::Object, source: &lopdf::Document) -> Result<
 /// Read the /Rotate attribute from a PDF page dictionary.
 /// Walks up the page tree (inherits from parent if not set on page itself).
 /// Returns the rotation angle in degrees (0, 90, 180, or 270). Defaults to 0.
-fn get_page_rotation(source: &lopdf::Document, page_id: lopdf::ObjectId) -> i32 {
+pub(crate) fn get_page_rotation(source: &lopdf::Document, page_id: lopdf::ObjectId) -> i32 {
     let mut current_id = page_id;
     let mut visited = std::collections::HashSet::new();
 
@@ -5506,22 +5506,33 @@ fn extract_page_as_form_xobject(
 
     if let Ok(page_dict) = source.get_dictionary(page_id) {
         if let Ok(annots_obj) = page_dict.get(b"Annots") {
-            let annot_refs: Vec<lopdf::ObjectId> = match annots_obj {
-                lopdf::Object::Array(arr) => {
-                    arr.iter().filter_map(|o| {
-                        if let lopdf::Object::Reference(id) = o { Some(*id) } else { None }
-                    }).collect()
-                }
-                lopdf::Object::Reference(id) => vec![*id],
-                _ => vec![],
+            // /Annots 有三种合法形态：直接数组、指向数组的间接引用、单个注标字典；
+            // 数组元素既可以是间接引用，也可以内联字典。只认「直接数组 + 引用元素」
+            // 会让其它形态的印章整页丢失（导出 PDF 中全部印章消失）。
+            let mut annot_dicts: Vec<lopdf::Dictionary> = Vec::new();
+            let resolved_annots = match annots_obj {
+                lopdf::Object::Reference(id) => source.get_object(*id).ok(),
+                other => Some(other),
             };
+            match resolved_annots {
+                Some(lopdf::Object::Array(arr)) => {
+                    for item in arr.iter() {
+                        match item {
+                            lopdf::Object::Reference(id) => {
+                                if let Ok(d) = source.get_dictionary(*id) {
+                                    annot_dicts.push(d.clone());
+                                }
+                            }
+                            lopdf::Object::Dictionary(d) => annot_dicts.push(d.clone()),
+                            _ => {}
+                        }
+                    }
+                }
+                Some(lopdf::Object::Dictionary(d)) => annot_dicts.push(d.clone()),
+                _ => {}
+            }
 
-            for (annot_idx, annot_id) in annot_refs.iter().enumerate() {
-                let annot_dict = match source.get_dictionary(*annot_id) {
-                    Ok(d) => d,
-                    Err(_) => continue,
-                };
-
+            for (annot_idx, annot_dict) in annot_dicts.iter().enumerate() {
                 // Skip hidden annotations (F bit 2 = Hidden)
                 if let Some(lopdf::Object::Integer(f)) = annot_dict.get(b"F").ok() {
                     if *f & 2 != 0 { continue; }
@@ -7752,5 +7763,71 @@ mod image_xobject_tests {
         let mut doc = lopdf::Document::with_version("1.4");
         let (id, _, _) = image_to_lopdf_xobject(&ImageSource::Decoded(rgb), 0, &mut doc, None).unwrap();
         assert_eq!(xobject_color_space(&doc, id), "DeviceRGB");
+    }
+}
+
+#[cfg(test)]
+mod annotation_tests {
+    use super::*;
+
+    /// issue #72：/Annots 为间接数组、/AP /N 为外观状态字典时，印章外观仍需烘焙进
+    /// Form XObject（旧逻辑把间接数组当单个注标、把状态字典当无效外观，印章整页消失）
+    #[test]
+    fn test_bake_annotation_from_indirect_annots_and_state_dict() {
+        use lopdf::{dictionary, Object, Stream};
+        let mut src = lopdf::Document::with_version("1.4");
+        let ap = src.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject",
+                "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 100.into(), 100.into()],
+            },
+            b"0 0 1 rg 0 0 100 100 re f".to_vec(),
+        ));
+        let states = src.add_object(dictionary! { "n0" => Object::Reference(ap) });
+        let annot = src.add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Stamp",
+            "Rect" => vec![10.into(), 10.into(), 110.into(), 110.into()],
+            "F" => 4,
+            "AS" => "n0",
+            "AP" => dictionary! { "N" => Object::Reference(states) },
+        });
+        let annots = src.add_object(vec![Object::Reference(annot)]);
+        let content = src.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+        let pages = src.new_object_id();
+        let page = src.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => Object::Reference(pages),
+            "Contents" => Object::Reference(content),
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+            "Annots" => Object::Reference(annots),
+        });
+        src.objects.insert(pages, Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page)],
+            "Count" => 1,
+        }));
+        let catalog = src.add_object(dictionary! { "Type" => "Catalog", "Pages" => Object::Reference(pages) });
+        src.trailer.set("Root", catalog);
+
+        let mut out = lopdf::Document::with_version("1.4");
+        let mut id_map = std::collections::HashMap::new();
+        let (xobj_id, _, _) = extract_page_as_form_xobject(&src, page, &mut out, &mut id_map, None).unwrap();
+        let stream = out.get_object(xobj_id).unwrap().as_stream().unwrap();
+        let content = stream.get_plain_content().unwrap();
+        let text = String::from_utf8_lossy(&content);
+        assert!(text.contains("/__Annot0 Do"), "注标未被绘制: {}", text);
+        let res = match stream.dict.get(b"Resources").unwrap() {
+            Object::Dictionary(d) => d,
+            Object::Reference(id) => out.get_dictionary(*id).unwrap(),
+            _ => panic!("Resources 不是字典"),
+        };
+        let xobjs = match res.get(b"XObject").unwrap() {
+            Object::Dictionary(d) => d,
+            Object::Reference(id) => out.get_dictionary(*id).unwrap(),
+            _ => panic!("XObject 不是字典"),
+        };
+        assert!(xobjs.get(b"__Annot0").is_ok(), "注标外观未注册进资源字典");
     }
 }

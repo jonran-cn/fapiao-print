@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release 版本号（如 2.7.2-rb1）'
+        description: 'Release 版本号（如 2.7.3-rb1）'
         required: true
-        default: '2.7.2-rb1'
+        default: '2.7.3-rb1'
       with_ocr:
         description: '是否编译 OCR 版（含图片发票识别，耗时更长）'
         type: boolean
@@ -128,17 +128,20 @@ jobs:
           body: |
             ## TicketChan ${{ inputs.version }} — 含报销功能
 
-            基于 [erma0/fapiao-print](https://github.com/erma0/fapiao-print) v2.7.2 二次修改，遵循 MIT 协议。
+            基于 [erma0/fapiao-print](https://github.com/erma0/fapiao-print) v2.7.3-beta.2 二次修改，遵循 MIT 协议。
 
-            ### 新增：🧾 报销页签
+            ### 报销页签（对齐差旅发票管家报销模块）
 
-            - 多张报销单管理，从已识别发票勾选关联
+            - **嵌入主界面**，顶栏「← 返回发票页」随时切回；导出全程不开新窗口
+            - 多张报销单管理，从已识别发票勾选关联（一键全选自动跳过已占用）
             - **跨单查重**：同一张发票不会被重复报销
-            - 自动分类：火车票 / 机票 / 住宿费 / 市内交通 / 其他
-            - 出差补贴按天数自动计算（首尾两天均计）
+            - 自动分类 19 类；火车票/机票行程解析（站-站、车次/航班、开票日期）
+            - 出差补贴按天数自动计算（首尾两天均计），支持按票重算日期
+            - 纸质票拍照/选图 OCR 识别金额 + 手工补录
+            - 明细表头点击排序、分类汇总标签
             - 状态流转：草稿 → 已提交 → 已报销
-            - 导出 CSV 明细台账
-            - 生成《旅差费报销单》PDF（金额大写、预支核销退补、签字栏）
+            - 导出 CSV 分段台账（BOM+CRLF，Excel 直接打开）
+            - 《旅差费报销单》A4 横版 PDF：应用内预览确认后导出（金额大写、预支核销退补、签字栏），文字无损压缩
 
             ### 使用
             下载 zip 解压，`TicketChan.exe` 与 `models` 文件夹保持同目录，双击运行。

@@ -4298,6 +4298,7 @@ function switchTab(n, el) {
     } else {
       rbHost.classList.add('hidden');
       if (toolbar) toolbar.classList.remove('hidden');
+      if (pageNav) pageNav.classList.remove('hidden');
       if (previewWrap) previewWrap.classList.remove('hidden');
     }
   }
