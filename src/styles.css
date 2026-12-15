@@ -1239,3 +1239,9 @@ html.dark .summary-total-row td { background: #1e2a4a !important; }
   display: block; width: 100%; max-width: 1160px; margin: 0 auto;
   background: #fff; border: 1px solid var(--border); box-shadow: var(--shadow);
 }
+
+/* rb3：火车票/机票行程内联编辑（乘车日期/起讫/车次） */
+.rb-trip{display:flex;flex-wrap:wrap;align-items:center;gap:3px;margin-top:4px;}
+.rb-trip input{font-size:12px;padding:2px 4px;border:1px solid var(--border);border-radius:4px;background:var(--bg,#fff);color:inherit;}
+.rb-trip input[type=date]{width:128px;}
+.rb-arrow{color:var(--muted,#888);font-size:12px;}

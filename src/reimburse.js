@@ -50,7 +50,7 @@
     orders: [],
     activeId: null,
     mounted: false,
-    sort: { col: '', dir: 1 }
+    sort: { col: 'tripDate', dir: 1 }
   };
 
   // ---------------------------------------------------------------- 工具
@@ -153,25 +153,135 @@
     return /^\d{20}$/.test(String(no || '').replace(/\s/g, '')) && !seller;
   }
 
-  // 从 OCR 文本解析行程：起讫站 / 车次 / 乘车日期
-  function parseTravel(text, cat) {
+  // 压缩坐标行：兼容原始 {words:[{text,x,y,w}]} 与已压缩 {s,x,y,w}（ocr.js rbCompactLines 同款）
+  function rbLines(lines) {
+    var out = [];
+    if (!Array.isArray(lines)) return out;
+    lines.forEach(function (ln) {
+      if (!ln) return;
+      if (ln.s != null) { out.push({ s: String(ln.s), x: ln.x || 0, y: ln.y || 0, w: ln.w || 0 }); return; }
+      var ws = ln.words || [];
+      if (!ws.length) return;
+      var sorted = ws.slice().sort(function (a, b) { return (a.x || 0) - (b.x || 0); });
+      var s = sorted.map(function (w) { return w.text || ''; }).join(' ').trim();
+      if (!s) return;
+      var minX = Infinity, minY = Infinity, maxX = 0;
+      ws.forEach(function (w) {
+        var x = w.x || 0, y = w.y || 0;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x + (w.w || 0) > maxX) maxX = x + (w.w || 0);
+      });
+      out.push({ s: s, x: minX, y: minY, w: maxX - minX });
+    });
+    return out;
+  }
+
+  function isoDate(y, m, d) {
+    return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  }
+
+  // 从 OCR 文本/坐标行解析行程：起讫站 / 车次 / 乘车日期
+  // 与管家一致：坐标优先（火车=车次同行左右取站名；机票=航班行日期+自/至标签），文本兜底
+  function parseTravel(text, cat, lines) {
     var t = String(text || '');
     var r = { from: '', to: '', travelDate: '', trainNo: '' };
+    var L = rbLines(lines);
+    var i, m;
     if (cat === CAT_TRAIN) {
-      var st = t.match(/([\u4e00-\u9fa5]{2,10})站?\s*[-—→至]\s*([\u4e00-\u9fa5]{2,10})站/);
-      if (st) { r.from = st[1].replace(/站$/, ''); r.to = st[2].replace(/站$/, ''); }
       var tn = t.match(/\b([GDCKTZLY]\d{1,4})\b/);
       if (tn) r.trainNo = tn[1];
-      var dm = t.match(/(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日?\s*\d{1,2}[:：]\d{2}\s*开/)
+      // 坐标：车次所在行，同基线(|Δy|<20)含「站」的行，左邻=起、右邻=讫（站名保留「站」字）
+      var tl = null;
+      for (i = 0; i < L.length; i++) {
+        m = L[i].s.match(/\b([GDCKTZLY]\d{1,4})\b/);
+        if (m) { tl = L[i]; if (!r.trainNo) r.trainNo = m[1]; break; }
+      }
+      if (tl) {
+        var left = null, right = null;
+        L.forEach(function (ln) {
+          if (ln === tl || Math.abs(ln.y - tl.y) >= 20 || ln.s.indexOf('站') < 0) return;
+          var sm = ln.s.match(/([\u4e00-\u9fa5]{2,10}站)/);
+          if (!sm) return;
+          if (ln.x < tl.x) { if (!left || ln.x > left.x) left = { x: ln.x, s: sm[1] }; }
+          else if (ln.x > tl.x) { if (!right || ln.x < right.x) right = { x: ln.x, s: sm[1] }; }
+        });
+        if (left) r.from = left.s;
+        if (right) r.to = right.s;
+      }
+      // 文本兜底：箭头式 / 无箭头「XX站 车次 XX站」（真实铁路电子客票 OCR 常见形态）
+      if (!r.from || !r.to) {
+        var st = t.match(/([\u4e00-\u9fa5]{2,10}站)\s*[-\u2014\u2013\u2192至]\s*([\u4e00-\u9fa5]{2,10}站)/)
+              || t.match(/([\u4e00-\u9fa5]{2,10})站?\s*[-\u2014\u2192]\s*([\u4e00-\u9fa5]{2,10})站?/)
+              || t.match(/([\u4e00-\u9fa5]{2,10}站)[\s\S]{0,24}?[GDCKTZLY]\d{1,4}[\s\S]{0,24}?([\u4e00-\u9fa5]{2,10}站)/);
+        if (st) { r.from = r.from || st[1]; r.to = r.to || st[2]; }
+      }
+      var dm = t.match(/(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*\d{1,2}\s*[:：]\s*\d{2}\s*开/)
             || t.match(/(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
-      if (dm) r.travelDate = dm[1] + '-' + String(dm[2]).padStart(2, '0') + '-' + String(dm[3]).padStart(2, '0');
+      if (dm) r.travelDate = isoDate(dm[1], dm[2], dm[3]);
+      else r.travelDate = normDate(t);
     } else if (cat === CAT_FLIGHT) {
-      var ap = t.match(/([\u4e00-\u9fa5]{2,10})(?:机场|航站楼)?\s*[-—→至]\s*([\u4e00-\u9fa5]{2,10})(?:机场|航站楼)/);
-      if (ap) { r.from = ap[1]; r.to = ap[2]; }
       var fn = t.match(/\b([A-Z]{2}\d{3,4})\b/);
       if (fn) r.trainNo = fn[1];
-      var fd = t.match(/(20\d{2})\s*[年\-\/.]\s*(\d{1,2})\s*[月\-\/.]\s*(\d{1,2})/);
-      if (fd) r.travelDate = fd[1] + '-' + String(fd[2]).padStart(2, '0') + '-' + String(fd[3]).padStart(2, '0');
+      // 坐标：航班行（国航/航空/承运 + 航班号），同基线右侧按 x 拼接取日期
+      var fl = null;
+      for (i = 0; i < L.length; i++) {
+        m = L[i].s.match(/\b([A-Z]{2}\d{3,4})\b/);
+        if (m && (/国航|航空|承运/.test(L[i].s) || !fl)) {
+          fl = L[i]; if (!r.trainNo) r.trainNo = m[1];
+          if (/国航|航空|承运/.test(L[i].s)) break;
+        }
+      }
+      if (fl) {
+        var row = L.filter(function (ln) { return Math.abs(ln.y - fl.y) < 12 && ln.x >= fl.x; })
+                   .sort(function (a, b) { return a.x - b.x; });
+        var rowText = row.map(function (ln) { return ln.s; }).join(' ');
+        var fd0 = rowText.match(/(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
+        if (fd0) r.travelDate = isoDate(fd0[1], fd0[2], fd0[3]);
+      }
+      // 自/至 标签行（按 y 降序取第一个，与管家一致）；地点=标签后内容或同线最左块
+      function pickLabel(re) {
+        var best = null;
+        L.forEach(function (ln) {
+          if (re.test(ln.s.replace(/\s/g, '')) && (!best || ln.y > best.y)) best = ln;
+        });
+        return best;
+      }
+      function placeAfter(lb) {
+        if (!lb) return '';
+        var mm = lb.s.replace(/\s/g, '').match(/^[自至][:：](.+)$/);
+        if (mm) return mm[1].split(/[自至][:：]/)[0];
+        var best = null;
+        L.forEach(function (ln) {
+          if (ln === lb || Math.abs(ln.y - lb.y) >= 12 || ln.x <= lb.x) return;
+          if (/[:：]$/.test(ln.s.trim())) return;
+          if (!best || ln.x < best.x) best = ln;
+        });
+        return best ? best.s.replace(/\s/g, '') : '';
+      }
+      r.from = placeAfter(pickLabel(/^自[:：]/)) || r.from;
+      r.to = placeAfter(pickLabel(/^至[:：]/)) || r.to;
+      // 文本兜底
+      if (!r.from) { var fm = t.match(/自[:：]\s*([\u4e00-\u9fa5A-Za-z]{2,12})/); if (fm) r.from = fm[1]; }
+      if (!r.to) { var tm = t.match(/至[:：]\s*([\u4e00-\u9fa5A-Za-z]{2,12})/); if (tm) r.to = tm[1]; }
+      if (!r.from || !r.to) {
+        var ap = t.match(/([\u4e00-\u9fa5]{2,10})(?:机场|航站楼)?\s*[-\u2014\u2192]\s*([\u4e00-\u9fa5]{2,10})(?:机场|航站楼)/);
+        if (ap) { r.from = r.from || ap[1]; r.to = r.to || ap[2]; }
+      }
+      if (!r.travelDate) {
+        // 优先「日期+时间」的乘机日期；避开「填开日期」
+        var fd = t.match(/(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日?\s*\d{1,2}\s*[:：]\s*\d{2}/);
+        if (!fd) {
+          var re = /(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/g, m2;
+          while ((m2 = re.exec(t))) {
+            var pre = t.slice(Math.max(0, m2.index - 8), m2.index);
+            if (/填开|签发|出票/.test(pre)) continue;
+            fd = m2; break;
+          }
+        }
+        if (!fd) fd = t.match(/(20\d{2})\s*[-\/.]\s*(\d{1,2})\s*[-\/.]\s*(\d{1,2})/);
+        if (fd) r.travelDate = isoDate(fd[1], fd[2], fd[3]);
+      }
     }
     return r;
   }
@@ -323,7 +433,7 @@
     var seller = f.sellerName || '';
     if (isRailNo(no, seller)) cat = CAT_TRAIN;
     if (cat === CAT_TRAIN) seller = '中国铁路';
-    var tv = parseTravel(f._ocrText || text, cat);
+    var tv = parseTravel(f._ocrText || text, cat, f._ocrLines);
     return {
       key: recKey(f),
       fileId: f.id || '',
@@ -355,6 +465,7 @@
     });
     var changed = false;
     state.orders.forEach(function (o) {
+      var tripChanged = false;
       (o.items || []).forEach(function (it) {
         var fresh = (it.fileId && byId[it.fileId]) || (it.key && byKey[it.key]) || null;
         if (fresh && fresh.category && fresh.category !== it.category) {
@@ -368,7 +479,22 @@
         if (it.category === CAT_TRAIN && it.seller !== '中国铁路') {
           it.seller = '中国铁路'; changed = true;
         }
+        // rb3：行程字段空值回填（重识别后自动补起讫/车次/乘车日期，不覆盖手工值）
+        if (fresh && (it.category === CAT_TRAIN || it.category === CAT_FLIGHT)) {
+          if (!it.from && fresh.from) { it.from = fresh.from; changed = tripChanged = true; }
+          if (!it.to && fresh.to) { it.to = fresh.to; changed = tripChanged = true; }
+          if (!it.travelDate && fresh.travelDate) { it.travelDate = fresh.travelDate; changed = tripChanged = true; }
+          if (!it.trainNo && fresh.trainNo) { it.trainNo = fresh.trainNo; changed = tripChanged = true; }
+        }
       });
+      // rb3：出差起止日期仅填空值（与管家 autoDateFill 一致，手改后不覆盖）
+      if (tripChanged) {
+        var ds = travelDates(o);
+        if (ds.length) {
+          if (!o.startDate) { o.startDate = ds[0]; changed = true; }
+          if (!o.endDate) { o.endDate = ds[ds.length - 1]; changed = true; }
+        }
+      }
     });
     if (changed) save();
   }
@@ -525,6 +651,11 @@
     }).join('') + '</div>';
   }
 
+  // rb3：生成行程内联输入的 onchange 属性
+  function rbOn(fn, i, key) {
+    return ' onchange="Rb.' + fn + '(' + i + ',\'' + key + '\',this.value)"';
+  }
+
   function field(label, key, val, type, w) {
     return '<label class="rb-f"><span>' + label + '</span>' +
       '<input type="' + type + '" value="' + esc(val == null ? '' : val) + '" style="width:' + w + 'px"' +
@@ -549,7 +680,8 @@
     var col = state.sort.col, dir = state.sort.dir;
     if (!col) return arr;
     return arr.slice().sort(function (a, b) {
-      var x = a.item[col], y = b.item[col];
+      var x = col === 'tripDate' ? (a.item.travelDate || a.item.date || '') : a.item[col];
+      var y = col === 'tripDate' ? (b.item.travelDate || b.item.date || '') : b.item[col];
       var xe = (x == null || x === ''), ye = (y == null || y === '');
       if (xe && ye) return a.idx - b.idx;
       if (xe) return 1;
@@ -574,12 +706,21 @@
     }
     var rows = items.map(function (w) {
       var it = w.item, i = w.idx;
-      var route = (it.from && it.to) ? esc(it.from) + '→' + esc(it.to) + (it.trainNo ? '（' + esc(it.trainNo) + '）' : '') : '';
+      var isTf = it.category === CAT_TRAIN || it.category === CAT_FLIGHT;
+      var tripCell = isTf
+        ? '<div class="rb-trip">' +
+            '<input type="date" title="乘车日期" value="' + esc(it.travelDate || '') + '"' + rbOn('patchItem', i, 'travelDate') + '>' +
+            '<input placeholder="出发站" title="出发地" style="width:74px" value="' + esc(it.from || '') + '"' + rbOn('patchItem', i, 'from') + '>' +
+            '<span class="rb-arrow">→</span>' +
+            '<input placeholder="到达站" title="到达地" style="width:74px" value="' + esc(it.to || '') + '"' + rbOn('patchItem', i, 'to') + '>' +
+            '<input placeholder="车次" title="车次/航班号" style="width:62px" value="' + esc(it.trainNo || '') + '"' + rbOn('patchItem', i, 'trainNo') + '>' +
+          '</div>'
+        : '';
       return '<tr>' +
         '<td>' + (i + 1) + '</td>' +
         '<td>' + esc(it.date || '') + '</td>' +
         '<td class="rb-mono">' + esc(it.invoiceNo || '') + '</td>' +
-        '<td>' + esc(it.seller || '') + (route ? '<div class="rb-route">' + route + '</div>' : '') + '</td>' +
+        '<td>' + esc(it.seller || '') + tripCell + '</td>' +
         '<td>' + catSelect(i, it.category, 'patchItem') + '</td>' +
         '<td class="rb-r">' + fmt(it.amountNoTax) + '</td>' +
         '<td class="rb-r">' + fmt(it.tax) + '</td>' +
@@ -589,7 +730,7 @@
     }).join('');
     return '<div class="rb-table-wrap"><table class="rb-table">' +
       '<thead><tr><th>#</th>' + th('date', '开票日期') + th('invoiceNo', '发票号码') +
-      th('seller', '销售方') + th('category', '费用类别') +
+      th('tripDate', '销售方 / 行程（火车票·机票可改）') + th('category', '费用类别') +
       th('amountNoTax', '金额(不含税)', 'rb-r') + th('tax', '税额', 'rb-r') + th('amountTax', '价税合计', 'rb-r') +
       '<th></th></tr></thead>' +
       '<tbody>' + rows + '</tbody></table></div>';
@@ -601,18 +742,29 @@
       return '<div class="rb-empty-small">暂无纸质票据<br><span>「选图识别添加」拍照/扫描自动识别金额，或「手工添加」直接填写</span></div>';
     }
     var rows = arr.map(function (p, i) {
+      var isTf = p.category === CAT_TRAIN || p.category === CAT_FLIGHT;
+      var tripCell = isTf
+        ? '<div class="rb-trip">' +
+            '<input type="date" title="乘车日期" value="' + esc(p.travelDate || '') + '"' + rbOn('patchPaper', i, 'travelDate') + '>' +
+            '<input placeholder="出发站" title="出发地" style="width:70px" value="' + esc(p.from || '') + '"' + rbOn('patchPaper', i, 'from') + '>' +
+            '<span class="rb-arrow">→</span>' +
+            '<input placeholder="到达站" title="到达地" style="width:70px" value="' + esc(p.to || '') + '"' + rbOn('patchPaper', i, 'to') + '>' +
+            '<input placeholder="车次" title="车次/航班号" style="width:58px" value="' + esc(p.trainNo || '') + '"' + rbOn('patchPaper', i, 'trainNo') + '>' +
+          '</div>'
+        : '<span class="rb-note">—</span>';
       return '<tr class="rb-paper">' +
         '<td>' + (i + 1) + '</td>' +
         '<td><input type="date" value="' + esc(p.date || '') + '" onchange="Rb.patchPaper(' + i + ',\'date\',this.value)"></td>' +
         '<td><input placeholder="摘要/商家" style="width:150px" value="' + esc(p.summary || '') + '" onchange="Rb.patchPaper(' + i + ',\'summary\',this.value)"></td>' +
         '<td>' + catSelect(i, p.category, 'patchPaper') + '</td>' +
+        '<td>' + tripCell + '</td>' +
         '<td class="rb-r"><input type="number" step="0.01" min="0" style="width:88px;text-align:right" value="' + esc(p.total == null ? '' : p.total) + '" onchange="Rb.patchPaper(' + i + ',\'total\',this.value)"></td>' +
         '<td class="rb-note">' + esc(p.file || '手工录入') + '</td>' +
         '<td class="rb-c"><button class="rb-x" onclick="Rb.removePaper(' + i + ')" title="移除">✕</button></td>' +
         '</tr>';
     }).join('');
     return '<div class="rb-table-wrap"><table class="rb-table">' +
-      '<thead><tr><th>#</th><th>日期</th><th>摘要</th><th>费用类别</th>' +
+      '<thead><tr><th>#</th><th>日期</th><th>摘要</th><th>费用类别</th><th>行程（火车票·机票）</th>' +
       '<th class="rb-r">金额</th><th>来源</th><th></th></tr></thead>' +
       '<tbody>' + rows + '</tbody></table></div>';
   }
@@ -629,7 +781,7 @@
     });
     state.orders.unshift(o);
     state.activeId = o.id;
-    state.sort = { col: '', dir: 1 };
+    state.sort = { col: 'tripDate', dir: 1 };
     save(); render();
     toast('已创建报销单，请勾选要关联的发票');
     openPick();
@@ -637,7 +789,7 @@
 
   function select(id) {
     state.activeId = id;
-    state.sort = { col: '', dir: 1 };
+    state.sort = { col: 'tripDate', dir: 1 };
     render();
   }
 
@@ -654,17 +806,25 @@
     o.items[i][key] = val;
     if (key === 'category') {
       var it = o.items[i];
-      var tv = parseTravel(it.summary + ' ' + it.seller, val);
+      var f = null;
+      currentFiles().forEach(function (x) { if (!f && ((it.fileId && x.id === it.fileId) || (it.key && recKey(x) === it.key))) f = x; });
+      var tv = parseTravel((f && f._ocrText) || (it.summary + ' ' + it.seller), val, f && f._ocrLines);
       if (!it.from && tv.from) it.from = tv.from;
       if (!it.to && tv.to) it.to = tv.to;
+      if (!it.travelDate && tv.travelDate) it.travelDate = tv.travelDate;
+      if (!it.trainNo && tv.trainNo) it.trainNo = tv.trainNo;
     }
-    save(); render();
+    save();
+    if (key === 'travelDate' || key === 'category') recalcDates(false);
+    render();
   }
 
   function patchPaper(i, key, val) {
     var o = active(); if (!o || !o.paper[i]) return;
     o.paper[i][key] = key === 'total' ? money(val, null) : val;
-    save(); render();
+    save();
+    if (key === 'travelDate' || key === 'date' || key === 'category') recalcDates(false);
+    render();
   }
 
   function removeItem(i) {
@@ -900,7 +1060,7 @@
         // 与管家 loadPaperFiles 一致：出租车票直接归市内交通
         var isTaxi = /出租车|出租汽车|机打发票/.test(text);
         var cat = isTaxi ? CAT_CITY : stCategorize({}, text);
-        var tv = parseTravel(text, cat);
+        var tv = parseTravel(text, cat, rbLines(res && res.lines));
         var sm = text.match(/(?:销售方|收款单位|名称)\s*[:：]?\s*([\u4e00-\u9fa5A-Za-z0-9（）()]{4,30})/);
         var desc = isTaxi ? '市内交通' : (sm ? sm[1] : name);
         o.paper.push({
@@ -920,7 +1080,9 @@
       }
     }
     if (typeof hideLoading === 'function') hideLoading();
-    save(); render();
+    save();
+    recalcDates(false);   // rb3：仅填空值，手改过的起止日期不覆盖
+    render();
     toast('已添加 ' + added + ' 张纸质票据' + (failed ? '（' + failed + ' 张识别失败，已转为手工待填行，请核对金额）' : '，请核对金额与类别'));
   }
 
@@ -1345,7 +1507,7 @@
     pickAll: pickAll, addPaper: addPaper, addPaperOcr: addPaperOcr,
     exportCsv: exportCsv, preview: preview, closePreview: closePreview,
     exportPdf: exportPdf,
-    rmbUpper: rmbUpper, orderSum: orderSum, guessCat: guessCat,
+    rmbUpper: rmbUpper, orderSum: orderSum, guessCat: guessCat, parseTravel: parseTravel,
     mount: mount,
     _state: state
   };

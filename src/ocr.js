@@ -421,8 +421,34 @@ function findWordsNear(wordMap, regex, region, contextWords) {
  * @param {Object} fileObj - The file object to update
  * @param {Object} ocrResult - Parsed OCR result from Rust (with lines, imgW, imgH, text)
  */
+// rb3：把 OCR/PDF 文字层坐标行压缩为 [{s,x,y,w}]，供报销模块提取起讫站/乘车日期
+function rbCompactLines(result) {
+  try {
+    if (!result || !Array.isArray(result.lines)) return [];
+    var out = [];
+    result.lines.forEach(function (ln) {
+      var ws = ln && ln.words;
+      if (!ws || !ws.length) return;
+      var sorted = ws.slice().sort(function (a, b) { return (a.x || 0) - (b.x || 0); });
+      var s = sorted.map(function (w) { return w.text || ''; }).join(' ').trim();
+      if (!s) return;
+      var minX = Infinity, minY = Infinity, maxX = 0;
+      ws.forEach(function (w) {
+        var x = w.x || 0, y = w.y || 0;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x + (w.w || 0) > maxX) maxX = x + (w.w || 0);
+      });
+      out.push({ s: s, x: minX, y: minY, w: maxX - minX });
+    });
+    return out;
+  } catch (e) { return []; }
+}
+
 function applyOcrResult(fileObj, ocrResult) {
   if (!ocrResult) return;
+  var _rbLines = rbCompactLines(ocrResult);
+  if (_rbLines.length) fileObj._ocrLines = _rbLines;
   try {
     var info = null;
     if (ocrResult.lines && ocrResult.imgW > 0 && ocrResult.imgH > 0) {
@@ -526,6 +552,8 @@ function applyOcrResult(fileObj, ocrResult) {
  */
 function applyPdfTextResult(fileObj, pdfTextResult) {
   if (!pdfTextResult || !pdfTextResult.lines || pdfTextResult.lines.length === 0) return;
+  var _rbLines = rbCompactLines(pdfTextResult);
+  if (_rbLines.length) fileObj._ocrLines = _rbLines;
   try {
     // PdfTextResult lines use {words: [{text,x,y,w,h}], confidence: 1.0}
     // This is compatible with OcrLine structure expected by extractByCoordinates
