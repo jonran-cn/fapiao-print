@@ -508,6 +508,14 @@
         }
         // rb3：行程字段空值回填（重识别后自动补起讫/车次/乘车日期，不覆盖手工值）
         if (fresh && (it.category === CAT_TRAIN || it.category === CAT_FLIGHT)) {
+          // rb5：当前值=上次识别快照（未手改）且与新识别结果不同 → 跟随更新
+          if (it._lastTrip) {
+            ['from', 'to', 'travelDate', 'trainNo'].forEach(function (k) {
+              if (fresh[k] && it[k] === it._lastTrip[k] && it[k] !== fresh[k]) {
+                it[k] = fresh[k]; changed = tripChanged = true;
+              }
+            });
+          }
           if (!it.from && fresh.from) { it.from = fresh.from; changed = tripChanged = true; }
           if (!it.to && fresh.to) { it.to = fresh.to; changed = tripChanged = true; }
           if (!it.travelDate && fresh.travelDate) { it.travelDate = fresh.travelDate; changed = tripChanged = true; }
@@ -535,12 +543,13 @@
           }
         }
       });
-      // rb3：出差起止日期仅填空值（与管家 autoDateFill 一致，手改后不覆盖）
-      if (tripChanged) {
+      // rb5：出差起止日期自动跟随火车票/机票乘车日期（min→max）；
+      // 仅当用户手动改过起止日期（_datesManual）时不覆盖，「按票重算」可恢复自动
+      if (!o._datesManual) {
         var ds = travelDates(o);
         if (ds.length) {
-          if (!o.startDate) { o.startDate = ds[0]; changed = true; }
-          if (!o.endDate) { o.endDate = ds[ds.length - 1]; changed = true; }
+          if (o.startDate !== ds[0]) { o.startDate = ds[0]; changed = true; }
+          if (o.endDate !== ds[ds.length - 1]) { o.endDate = ds[ds.length - 1]; changed = true; }
         }
       }
     });
@@ -633,7 +642,7 @@
           field('起始日期', 'startDate', o.startDate, 'date', 140) +
           field('结束日期', 'endDate', o.endDate, 'date', 140) +
           field('每日补贴', 'dailyAllowance', o.dailyAllowance, 'number', 90) +
-          '<button class="btn btn-sm" onclick="Rb.recalcDates(true)" title="按已关联的火车票/机票乘车日期重算起止日期">按票重算</button>' +
+          '<button class="btn btn-sm" onclick="Rb.recalcDates(true)" title="起止日期默认自动跟随火车票/机票乘车日期；手动修改后不再自动覆盖，点此恢复自动跟随并重算">按票重算</button>' +
           '<span class="rb-note">' + (days != null ? '共 ' + days + ' 天 · 补贴 ￥' + fmt(s.allowance) : '填写起止日期后自动计算补贴（首尾两天均计）') + '</span>' +
         '</div>' +
         '<div class="rb-grid" style="margin-top:8px">' +
@@ -845,6 +854,8 @@
     var o = active(); if (!o) return;
     if (key === 'dailyAllowance' || key === 'prepaid') o[key] = money(val, 0) || 0;
     else o[key] = val;
+    // rb5：手动改起止日期后不再自动覆盖；「按票重算」可恢复自动跟随
+    if (key === 'startDate' || key === 'endDate') o._datesManual = true;
     save();
     if (rerender) render();
   }
@@ -863,7 +874,7 @@
       if (!it.trainNo && tv.trainNo) it.trainNo = tv.trainNo;
     }
     save();
-    if (key === 'travelDate' || key === 'category') recalcDates(false);
+    if (key === 'travelDate' || key === 'category') recalcDates('auto');
     render();
   }
 
@@ -871,18 +882,18 @@
     var o = active(); if (!o || !o.paper[i]) return;
     o.paper[i][key] = key === 'total' ? money(val, null) : val;
     save();
-    if (key === 'travelDate' || key === 'date' || key === 'category') recalcDates(false);
+    if (key === 'travelDate' || key === 'date' || key === 'category') recalcDates('auto');
     render();
   }
 
   function removeItem(i) {
     var o = active(); if (!o) return;
-    o.items.splice(i, 1); save(); render(); toast('已移除 1 张');
+    o.items.splice(i, 1); recalcDates('auto'); save(); render(); toast('已移除 1 张');
   }
 
   function removePaper(i) {
     var o = active(); if (!o) return;
-    o.paper.splice(i, 1); save(); render(); toast('已移除 1 张');
+    o.paper.splice(i, 1); recalcDates('auto'); save(); render(); toast('已移除 1 张');
   }
 
   function clearAll() {
@@ -924,22 +935,32 @@
     return ds;
   }
 
-  // force=true 强制覆盖；false 仅填空值
+  // rb5：force=true 强制覆盖并恢复自动跟随；'auto' 自动跟随（手改过的单不覆盖）；false 仅填空值（兼容旧调用）
   function recalcDates(force) {
     var o = active(); if (!o) return;
+    if (force === 'auto' && o._datesManual) return false;
     var ds = travelDates(o);
     if (!ds.length) {
-      if (force) toast('没有可解析乘车日期的火车票/机票');
+      if (force === true) toast('没有可解析乘车日期的火车票/机票');
       return false;
     }
     var changed = false;
-    if (force || !o.startDate) { o.startDate = ds[0]; changed = true; }
-    if (force || !o.endDate) { o.endDate = ds[ds.length - 1]; changed = true; }
+    if (force === true) {
+      o._datesManual = false;
+      if (o.startDate !== ds[0]) { o.startDate = ds[0]; changed = true; }
+      if (o.endDate !== ds[ds.length - 1]) { o.endDate = ds[ds.length - 1]; changed = true; }
+    } else if (force === 'auto') {
+      if (o.startDate !== ds[0]) { o.startDate = ds[0]; changed = true; }
+      if (o.endDate !== ds[ds.length - 1]) { o.endDate = ds[ds.length - 1]; changed = true; }
+    } else {
+      if (!o.startDate) { o.startDate = ds[0]; changed = true; }
+      if (!o.endDate) { o.endDate = ds[ds.length - 1]; changed = true; }
+    }
     if (changed) {
       save(); render();
-      if (force) toast('已按火车票/机票乘车日期重算起止日期');
-    } else if (force) {
-      toast('已按火车票/机票乘车日期重算起止日期');
+      if (force === true) toast('已按火车票/机票乘车日期重算起止日期，并将自动跟随票面日期');
+    } else if (force === true) {
+      toast('已按火车票/机票乘车日期重算起止日期，并将自动跟随票面日期');
     }
     return changed;
   }
@@ -1052,7 +1073,7 @@
 
     o.items = Object.keys(keep).map(function (k) { return keep[k]; });
     save(); closePick();
-    recalcDates(false);   // 仅填空值
+    recalcDates('auto');   // rb5：自动跟随票面日期（手改过的单不覆盖）
     render();
     toast('已关联 ' + o.items.length + ' 张发票' + (skipped ? '，' + skipped + ' 张被其他报销单占用已跳过' : ''));
   }
@@ -1129,7 +1150,7 @@
     }
     if (typeof hideLoading === 'function') hideLoading();
     save();
-    recalcDates(false);   // rb3：仅填空值，手改过的起止日期不覆盖
+    recalcDates('auto');   // rb5：自动跟随票面日期（手改过的单不覆盖）
     render();
     toast('已添加 ' + added + ' 张纸质票据' + (failed ? '（' + failed + ' 张识别失败，已转为手工待填行，请核对金额）' : '，请核对金额与类别'));
   }
