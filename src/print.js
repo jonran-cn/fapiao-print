@@ -43,9 +43,17 @@ function _cacheComparable(req) {
     if (!(k in _cacheIgnore)) settings[k] = req.settings[k];
   }
   var out = {};
-  for (var key in req) out[key] = req[key];
+  for (var key in req) {
+    if (key === '_specKeys') continue;
+    out[key] = req[key];
+  }
   out.settings = settings;
   return out;
+}
+
+// 仅下发 Rust 认识的字段：_specKeys 只给前端清晰度体检反查用，不随请求跨 IPC
+function toIpcRequest(req) {
+  return { files: req.files, pages: req.pages, settings: req.settings };
 }
 function canUseCachedPdf(currentRequest) {
   if (!_lastLayoutRequest || !_lastPdfPath) return false;
@@ -153,7 +161,8 @@ function buildLayoutRequest(files, settings, pageRange, opts) {
       // PDF pages have _pdfPath; OFD pages have type='ofd' even with _filePath
       if (fileObj._pdfPath) {
         spec.sourceType = 'pdf-page';
-        spec.dataUrl = fileObj.previewUrl || '';
+        // 直通/光栅回退都按 pdfPath 读取原件，预览 dataUrl 不再随请求传输
+        spec.dataUrl = '';
         spec.filePath = null;
       } else if (fileObj.type === 'ofd') {
         spec.sourceType = 'ofd-page';
@@ -463,7 +472,7 @@ async function doSumatraPrint(files, s) {
       var tempDir = await invoke('get_temp_dir');
       var outputPath = tempDir + '\\ticketchan_print_output.pdf';
       var result = await invoke('generate_pdf_from_layout', {
-        request: currentRequest,
+        request: toIpcRequest(currentRequest),
         outputPath: outputPath,
         directPrint: false,
         printerName: null,
@@ -566,7 +575,7 @@ async function doPdfiumPrint(files, s) {
     if (isTauri && invoke) {
       document.getElementById('loadingText').textContent = '正在生成PDF并渲染...';
       var result = await invoke('pdfium_vector_print', {
-        request: layoutReq,
+        request: toIpcRequest(layoutReq),
         printerName: s.printerName || null,
         copies: s.copies || 1,
         duplex: s.duplex || false,
@@ -630,7 +639,7 @@ async function doPdfReaderPrint(files, s) {
       var tempDir = await invoke('get_temp_dir');
       var outputPath = tempDir + '\\ticketchan_print_output.pdf';
       var result = await invoke('generate_pdf_from_layout', {
-        request: layoutReq,
+        request: toIpcRequest(layoutReq),
         outputPath: outputPath,
         directPrint: false,
         printerName: null,
@@ -833,7 +842,7 @@ async function doSavePdf(fromPage, toPage) {
       var tempDir = await invoke('get_temp_dir');
       var tempPath = tempDir + '\\ticketchan_print_output.pdf';
       var result = await invoke('generate_pdf_from_layout', {
-        request: layoutReq,
+        request: toIpcRequest(layoutReq),
         outputPath: tempPath,
         directPrint: false,
         printerName: null,

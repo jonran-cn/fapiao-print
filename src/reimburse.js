@@ -181,6 +181,18 @@
     return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
   }
 
+  // rb4：折叠汉字之间的空白（后端分词把「衡阳东」「站」拆开、full_text 词间插空格）
+  function rbNorm(s) {
+    s = String(s || '');
+    var prev;
+    do { prev = s; s = s.replace(/([\u4e00-\u9fa5])[ \t]+(?=[\u4e00-\u9fa5])/g, '$1'); } while (s !== prev);
+    return s;
+  }
+  // rb4：站名候选黑名单（避免把票价/席别/日期/拼音等词误当站名）
+  function rbBadPlace(s) {
+    return !s || s.length < 2 || /站$/.test(s) === false && /票价|席|座|开|车|号|日期|年|月|日|元|角|分|限|乘|售|检|票|铁|路|局|集团|公司|电子|客|姓名|身份|购买|统|信用|代码|祝|旅|途|愉|快|请|到|货|发|方|名称|价|计|合|税|额|信息|码/.test(s);
+  }
+
   // 从 OCR 文本/坐标行解析行程：起讫站 / 车次 / 乘车日期
   // 与管家一致：坐标优先（火车=车次同行左右取站名；机票=航班行日期+自/至标签），文本兜底
   function parseTravel(text, cat, lines) {
@@ -191,30 +203,45 @@
     if (cat === CAT_TRAIN) {
       var tn = t.match(/\b([GDCKTZLY]\d{1,4})\b/);
       if (tn) r.trainNo = tn[1];
-      // 坐标：车次所在行，同基线(|Δy|<20)含「站」的行，左邻=起、右邻=讫（站名保留「站」字）
+      // rb4：先做「车次行」行内解析——真实票站名+车次同基线合并为一行
+      // （如「衡阳东站 G246 南昌西站」），或分词空格断裂（「衡阳东 站 G246 南昌西 站」）。
       var tl = null;
       for (i = 0; i < L.length; i++) {
-        m = L[i].s.match(/\b([GDCKTZLY]\d{1,4})\b/);
+        m = rbNorm(L[i].s).match(/\b([GDCKTZLY]\d{1,4})\b/);
         if (m) { tl = L[i]; if (!r.trainNo) r.trainNo = m[1]; break; }
       }
       if (tl) {
+        var ts = rbNorm(tl.s);
+        var im = ts.match(/([\u4e00-\u9fa5]{2,10}站?)\s*[GDCKTZLY]\d{1,4}\s*([\u4e00-\u9fa5]{2,10}站?)/);
+        if (im && !rbBadPlace(im[1]) && !rbBadPlace(im[2])) {
+          r.from = im[1]; r.to = im[2];
+        }
+      }
+      // 坐标邻行：同基线(|Δy|<20)左右邻行取站名（「站」字优先，无站字时取纯中文块）
+      if (tl && (!r.from || !r.to)) {
         var left = null, right = null;
         L.forEach(function (ln) {
-          if (ln === tl || Math.abs(ln.y - tl.y) >= 20 || ln.s.indexOf('站') < 0) return;
-          var sm = ln.s.match(/([\u4e00-\u9fa5]{2,10}站)/);
-          if (!sm) return;
-          if (ln.x < tl.x) { if (!left || ln.x > left.x) left = { x: ln.x, s: sm[1] }; }
-          else if (ln.x > tl.x) { if (!right || ln.x < right.x) right = { x: ln.x, s: sm[1] }; }
+          if (ln === tl || Math.abs(ln.y - tl.y) >= 20) return;
+          var s2 = rbNorm(ln.s);
+          var sm = s2.match(/([\u4e00-\u9fa5]{2,10}站)/);
+          var cand = sm ? sm[1] : (/^[\u4e00-\u9fa5]{2,8}$/.test(s2) && !rbBadPlace(s2) ? s2 : null);
+          if (!cand) return;
+          if (ln.x < tl.x) { if (!left || ln.x > left.x) left = { x: ln.x, s: cand }; }
+          else if (ln.x > tl.x) { if (!right || ln.x < right.x) right = { x: ln.x, s: cand }; }
         });
-        if (left) r.from = left.s;
-        if (right) r.to = right.s;
+        if (!r.from && left) r.from = left.s;
+        if (!r.to && right) r.to = right.s;
       }
-      // 文本兜底：箭头式 / 无箭头「XX站 车次 XX站」（真实铁路电子客票 OCR 常见形态）
+      // 文本兜底（rbNorm 折叠分词空格后）：①带站箭头式 ②无站箭头式 ③「XX站? 车次 XX站?」同行式
       if (!r.from || !r.to) {
-        var st = t.match(/([\u4e00-\u9fa5]{2,10}站)\s*[-\u2014\u2013\u2192至]\s*([\u4e00-\u9fa5]{2,10}站)/)
-              || t.match(/([\u4e00-\u9fa5]{2,10})站?\s*[-\u2014\u2192]\s*([\u4e00-\u9fa5]{2,10})站?/)
-              || t.match(/([\u4e00-\u9fa5]{2,10}站)[\s\S]{0,24}?[GDCKTZLY]\d{1,4}[\s\S]{0,24}?([\u4e00-\u9fa5]{2,10}站)/);
-        if (st) { r.from = r.from || st[1]; r.to = r.to || st[2]; }
+        var nt = rbNorm(t);
+        var st = nt.match(/([\u4e00-\u9fa5]{2,10}站)\s*[-\u2014\u2013\u2192至]\s*([\u4e00-\u9fa5]{2,10}站)/)
+              || nt.match(/([\u4e00-\u9fa5]{2,10})站?\s*[-\u2014\u2192]\s*([\u4e00-\u9fa5]{2,10})站?/);
+        if (st && !rbBadPlace(st[1]) && !rbBadPlace(st[2])) { r.from = r.from || st[1]; r.to = r.to || st[2]; }
+        if (!r.from || !r.to) {
+          var st2 = nt.match(/([\u4e00-\u9fa5]{2,10}站?)\s*[GDCKTZLY]\d{1,4}\s*([\u4e00-\u9fa5]{2,10}站?)/);
+          if (st2 && !rbBadPlace(st2[1]) && !rbBadPlace(st2[2])) { r.from = r.from || st2[1]; r.to = r.to || st2[2]; }
+        }
       }
       var dm = t.match(/(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*\d{1,2}\s*[:：]\s*\d{2}\s*开/)
             || t.match(/(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
@@ -485,6 +512,27 @@
           if (!it.to && fresh.to) { it.to = fresh.to; changed = tripChanged = true; }
           if (!it.travelDate && fresh.travelDate) { it.travelDate = fresh.travelDate; changed = tripChanged = true; }
           if (!it.trainNo && fresh.trainNo) { it.trainNo = fresh.trainNo; changed = tripChanged = true; }
+          // rb4：持久化最近一次成功解析的行程快照（跨会话 fileId 失效时仍可回填）
+          if (fresh.from || fresh.to || fresh.travelDate || fresh.trainNo) {
+            var snap = { from: fresh.from || '', to: fresh.to || '', travelDate: fresh.travelDate || '', trainNo: fresh.trainNo || '' };
+            if (JSON.stringify(it._lastTrip || null) !== JSON.stringify(snap)) { it._lastTrip = snap; changed = true; }
+          }
+        }
+        // rb4：无当前会话识别结果时，用历史行程快照回填空值
+        if (!fresh && it._lastTrip && (it.category === CAT_TRAIN || it.category === CAT_FLIGHT)) {
+          var lt = it._lastTrip;
+          if (!it.from && lt.from) { it.from = lt.from; changed = tripChanged = true; }
+          if (!it.to && lt.to) { it.to = lt.to; changed = tripChanged = true; }
+          if (!it.travelDate && lt.travelDate) { it.travelDate = lt.travelDate; changed = tripChanged = true; }
+          if (!it.trainNo && lt.trainNo) { it.trainNo = lt.trainNo; changed = tripChanged = true; }
+        }
+        // rb4：文件名「XX到YY」兜底（火车票起讫仍空时；自动补「站」字与管家口径一致）
+        if (it.category === CAT_TRAIN && (!it.from || !it.to)) {
+          var fnm = String(it.fileName || '').match(/([\u4e00-\u9fa5]{2,8})到([\u4e00-\u9fa5]{2,8})/);
+          if (fnm) {
+            if (!it.from) { it.from = /站$/.test(fnm[1]) ? fnm[1] : fnm[1] + '站'; changed = tripChanged = true; }
+            if (!it.to) { it.to = /站$/.test(fnm[2]) ? fnm[2] : fnm[2] + '站'; changed = tripChanged = true; }
+          }
         }
       });
       // rb3：出差起止日期仅填空值（与管家 autoDateFill 一致，手改后不覆盖）
